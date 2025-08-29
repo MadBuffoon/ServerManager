@@ -1,0 +1,14 @@
+F:\Coding\ServerManager\ServerManager\bin\Debug\net8.0-windows\ServerManager.exe
+F:\Coding\ServerManager\ServerManager\bin\Debug\net8.0-windows\ServerManager.deps.json
+F:\Coding\ServerManager\ServerManager\bin\Debug\net8.0-windows\ServerManager.runtimeconfig.json
+F:\Coding\ServerManager\ServerManager\bin\Debug\net8.0-windows\ServerManager.dll
+F:\Coding\ServerManager\ServerManager\bin\Debug\net8.0-windows\ServerManager.pdb
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.GeneratedMSBuildEditorConfig.editorconfig
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.AssemblyInfoInputs.cache
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.AssemblyInfo.cs
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.csproj.CoreCompileInputs.cache
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.dll
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\refint\ServerManager.dll
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.pdb
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ServerManager.genruntimeconfig.cache
+F:\Coding\ServerManager\ServerManager\obj\Debug\net8.0-windows\ref\ServerManager.dll
