@@ -14,6 +14,7 @@
         }
 
         private void InitializeComponent()
+        
 {
     components = new System.ComponentModel.Container();
     btnSettings = new Button();
@@ -86,6 +87,7 @@
     txtLog.Size = new Size(610, 215);
     txtLog.Name = "txtLog";
     txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+    
     // 
     // lblUptime
     // 
@@ -126,6 +128,7 @@
     Text = "Server Manager";
     ResumeLayout(false);
     PerformLayout();
+    
 }
         private Button btnSettings;
         private Button btnUpdate;
@@ -137,5 +140,6 @@
         private Label lblUptime;
         private Label lblExePath;
         private System.Timers.Timer monitorTimer;
+        
     }
 }

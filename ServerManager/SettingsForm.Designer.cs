@@ -30,6 +30,8 @@
     labelRestartDelay = new Label();
     labelAppID = new Label();
     labelSteamCmdPath = new Label();
+    chkEnableLogging = new CheckBox();
+    labelEnableLogging = new Label();
     SuspendLayout();
     // 
     // txtExePath
@@ -87,9 +89,24 @@
     btnBrowseSteamCmd.Click += btnBrowseSteamCmd_Click;
     btnBrowseSteamCmd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
     // 
+    // chkEnableLogging
+    // 
+    chkEnableLogging.Location = new Point(100, 170);
+    chkEnableLogging.Size = new Size(20, 20);
+    chkEnableLogging.Name = "chkEnableLogging";
+    chkEnableLogging.Text = "";
+    chkEnableLogging.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+    // 
+    // labelEnableLogging
+    // 
+    labelEnableLogging.Location = new Point(20, 170);
+    labelEnableLogging.Size = new Size(70, 23);
+    labelEnableLogging.Text = "Logging";
+    labelEnableLogging.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+    // 
     // btnSave
     // 
-    btnSave.Location = new Point(100, 170);
+    btnSave.Location = new Point(150, 170);
     btnSave.Size = new Size(75, 23);
     btnSave.Text = "Save";
     btnSave.Click += btnSave_Click;
@@ -97,7 +114,7 @@
     // 
     // btnCancel
     // 
-    btnCancel.Location = new Point(200, 170);
+    btnCancel.Location = new Point(250, 170);
     btnCancel.Size = new Size(75, 23);
     btnCancel.Text = "Cancel";
     btnCancel.Click += btnCancel_Click;
@@ -157,6 +174,8 @@
     Controls.Add(txtExePath);
     Controls.Add(btnBrowse);
     Controls.Add(txtLaunchOptions);
+    Controls.Add(labelEnableLogging);
+    Controls.Add(chkEnableLogging);
     Controls.Add(btnSave);
     Controls.Add(btnCancel);
     Name = "SettingsForm";
@@ -182,5 +201,8 @@
         private Label labelRestartDelay;
         private Label labelAppID; // Added
         private Label labelSteamCmdPath; // Added
+        private CheckBox chkEnableLogging;
+        private Label labelEnableLogging;
+        
     }
 }

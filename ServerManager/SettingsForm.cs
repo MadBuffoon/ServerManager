@@ -15,6 +15,7 @@ namespace ServerManager
             StartPosition = FormStartPosition.CenterParent;
             Owner = parent;
             LoadSettings();
+            
         }
 
         private void LoadSettings()
@@ -24,6 +25,8 @@ namespace ServerManager
             numRestartDelay.Value = _config.RestartDelaySeconds;
             numAppID.Value = _config.AppID;
             txtSteamCmdPath.Text = _config.SteamCmdPath;
+            chkEnableLogging.Checked = _config.EnableLogging;
+            chkEnableLogging.CheckedChanged += chkEnableLogging_CheckedChanged;
         }
 
         private void btnBrowse_Click(object? sender, EventArgs e)
@@ -77,18 +80,6 @@ private void btnSave_Click(object? sender, EventArgs e)
         return;
     }
 
-    if (numAppID.Value <= 0)
-    {
-        MessageBox.Show("App ID must be a positive number.", "Invalid App ID", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        return;
-    }
-
-    if (string.IsNullOrWhiteSpace(txtSteamCmdPath.Text) || !File.Exists(txtSteamCmdPath.Text) || Path.GetFileName(txtSteamCmdPath.Text) != "steamcmd.exe")
-    {
-        MessageBox.Show("Please select a valid steamcmd.exe file.", "Invalid SteamCMD Path", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        return;
-    }
-
     try
     {
         bool exePathChanged = _config.ExePath != txtExePath.Text;
@@ -97,6 +88,7 @@ private void btnSave_Click(object? sender, EventArgs e)
         _config.RestartDelaySeconds = (int)numRestartDelay.Value;
         _config.AppID = (int)numAppID.Value;
         _config.SteamCmdPath = txtSteamCmdPath.Text ?? string.Empty;
+        _config.EnableLogging = chkEnableLogging.Checked;
         if (exePathChanged)
         {
             _config.LastStartedPID = 0; // Reset PID if ExePath changes
@@ -110,6 +102,7 @@ private void btnSave_Click(object? sender, EventArgs e)
     catch (Exception ex)
     {
         MessageBox.Show($"Error saving settings: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        chkEnableLogging.Checked = false;
     }
 }
         private void btnCancel_Click(object? sender, EventArgs e)
@@ -117,7 +110,14 @@ private void btnSave_Click(object? sender, EventArgs e)
             DialogResult = DialogResult.Cancel;
             Close();
         }
-
+        
+        private void chkEnableLogging_CheckedChanged(object? sender, EventArgs e)
+        {
+            _config.EnableLogging = chkEnableLogging.Checked;
+            string json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_configPath, json);
+        }
+        
         private string ExtractConfigFile(string launchOptions)
         {
             const string configFlag = "-configfile=";

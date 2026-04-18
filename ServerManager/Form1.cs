@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Timers;
 
@@ -6,6 +7,7 @@ namespace ServerManager
 {
     public partial class Form1 : Form
     {
+        
         private Process? _targetProcess;
         private readonly System.Timers.Timer _monitorTimer;
         private readonly System.Windows.Forms.Timer _uiTimer;
@@ -46,8 +48,8 @@ namespace ServerManager
                     lblExePath.Text = string.IsNullOrWhiteSpace(_config.ExePath) ? "Not set" : Path.GetFileName(_config.ExePath);
                     Text = string.IsNullOrWhiteSpace(_config.ExePath) ? "Server Manager" : $"Server Manager - {Path.GetFileName(_config.ExePath)}";
                     chkAutoRestart.Checked = _config.AutoRestart;
-                    Log($"Config loaded: ExePath={_config.ExePath}, LaunchOptions={_config.LaunchOptions}, RestartDelaySeconds={_config.RestartDelaySeconds}, LastStartedPID={_config.LastStartedPID}, AutoRestart={_config.AutoRestart}, AppID={_config.AppID}, SteamCmdPath={_config.SteamCmdPath}");
-                }
+                    _startTime = _config.StartTime == DateTime.MinValue ? DateTime.Now : _config.StartTime;
+                    Log($"Config loaded: ExePath={_config.ExePath}, LaunchOptions={_config.LaunchOptions}, RestartDelaySeconds={_config.RestartDelaySeconds}, LastStartedPID={_config.LastStartedPID}, AutoRestart={_config.AutoRestart}, AppID={_config.AppID}, SteamCmdPath={_config.SteamCmdPath}, EnableLogging={_config.EnableLogging}");}
                 else
                 {
                     _config = new Config();
@@ -77,7 +79,7 @@ namespace ServerManager
                     _targetProcess = Process.GetProcessById(_config.LastStartedPID);
                     if (_targetProcess != null && !_targetProcess.HasExited && _targetProcess.ProcessName == Path.GetFileNameWithoutExtension(_config.ExePath))
                     {
-                        _startTime = DateTime.Now;
+                        // _startTime removed, using Process.StartTime for uptime
                         if (!_monitorTimer.Enabled)
                         {
                             _monitorTimer.Start();
@@ -104,6 +106,7 @@ namespace ServerManager
                 }
             }
         }
+        
         private void SaveConfig()
         {
             try
@@ -133,6 +136,7 @@ namespace ServerManager
             SaveConfig();
             Log($"Auto Restart set to: {_config.AutoRestart}");
         }
+       
 
         private void btnToggle_Click(object? sender, EventArgs e)
         {
@@ -147,7 +151,6 @@ namespace ServerManager
 
                 StartTargetProcess();
                 _monitorTimer.Start();
-                _startTime = DateTime.Now;
                 Log("Monitoring started.");
                 UpdateUptime();
             }
@@ -157,8 +160,17 @@ namespace ServerManager
                 _monitorTimer.Stop();
                 try
                 {
-                    _targetProcess.Kill();
-                    Log("Target process stopped manually.");
+                    if (!_targetProcess.HasExited)
+                    {
+                        Log("Attempting graceful shutdown...");
+                        _targetProcess.CloseMainWindow(); // Try closing main window
+                        if (!_targetProcess.WaitForExit(10000)) // Wait 10 seconds
+                        {
+                            Log("Graceful shutdown failed. Forcefully terminating process...");
+                            _targetProcess.Kill();
+                        }
+                        Log("Target process stopped manually.");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -168,11 +180,13 @@ namespace ServerManager
                 _config.LastStartedPID = 0;
                 SaveConfig();
                 Log("Monitoring stopped.");
-                lblUptime.Text = "Uptime: 00:00:00";
+                if (IsHandleCreated)
+                {
+                    this.Invoke(() => lblUptime.Text = "Uptime: 00:00:00");
+                }
+                UpdateToggleButtonAndStatus();
             }
-            UpdateToggleButtonAndStatus();
         }
-
         private void UpdateToggleButtonAndStatus()
         {
             if (IsHandleCreated)
@@ -188,19 +202,39 @@ namespace ServerManager
 
         private void StartTargetProcess()
         {
+            if (_config == null)
+            {
+                Log("Error: _config is null. Cannot start process.");
+                _targetProcess = null;
+                return;
+            }
+
             try
             {
                 if (_targetProcess == null || _targetProcess.HasExited)
                 {
                     _targetProcess = new Process();
-                    _targetProcess.StartInfo.FileName = _config.ExePath;
-                    _targetProcess.StartInfo.Arguments = _config.LaunchOptions;
-                    _targetProcess.StartInfo.WorkingDirectory = Path.GetDirectoryName(_config.ExePath) ?? string.Empty;
+
+                    // === Safer assignments with null checks ===
+                    _targetProcess.StartInfo.FileName = _config.ExePath ?? string.Empty;
+            
+                    _targetProcess.StartInfo.Arguments = _config.LaunchOptions ?? string.Empty;
+            
+                    string? dir = Path.GetDirectoryName(_config.ExePath);
+                    _targetProcess.StartInfo.WorkingDirectory = !string.IsNullOrWhiteSpace(dir) 
+                        ? dir 
+                        : string.Empty;
+
                     _targetProcess.StartInfo.UseShellExecute = false;
+
                     _targetProcess.Start();
+
                     _config.LastStartedPID = _targetProcess.Id;
                     SaveConfig();
-                    Log($"Started {_config.ExePath} with arguments: '{_config.LaunchOptions}' in working directory: {_targetProcess.StartInfo.WorkingDirectory} (PID: {_targetProcess.Id})");
+
+                    Log($"Started {_config.ExePath} with arguments: '{_config.LaunchOptions}' " +
+                        $"in working directory: {_targetProcess.StartInfo.WorkingDirectory} (PID: {_targetProcess.Id})");
+
                     UpdateToggleButtonAndStatus();
                 }
                 else
@@ -210,14 +244,14 @@ namespace ServerManager
             }
             catch (Exception ex)
             {
-                Log($"Error starting process: {ex.Message}");
+                Log($"Error starting process: {ex.Message}\n{ex.StackTrace}"); // ← better logging
                 _targetProcess = null;
-                _config.LastStartedPID = 0;
+                if (_config != null)
+                    _config.LastStartedPID = 0;
                 SaveConfig();
                 UpdateToggleButtonAndStatus();
             }
         }
-
         private void MonitorProcess(object? sender, ElapsedEventArgs e)
 {
     if (_targetProcess != null)
@@ -286,10 +320,21 @@ namespace ServerManager
         {
             if (_targetProcess != null && !_targetProcess.HasExited)
             {
-                TimeSpan uptime = DateTime.Now - _startTime;
-                if (IsHandleCreated)
+                try
                 {
-                    this.Invoke(() => lblUptime.Text = $"Uptime: {uptime:hh\\:mm\\:ss}");
+                    TimeSpan uptime = DateTime.Now - _targetProcess.StartTime;
+                    if (IsHandleCreated)
+                    {
+                        this.Invoke(() => lblUptime.Text = $"Uptime: {uptime:hh\\:mm\\:ss}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log($"Error retrieving process uptime: {ex.Message}");
+                    if (IsHandleCreated)
+                    {
+                        this.Invoke(() => lblUptime.Text = "Uptime: 00:00:00");
+                    }
                 }
             }
             else if (IsHandleCreated)
@@ -371,15 +416,18 @@ namespace ServerManager
             {
                 this.Invoke(() => txtLog.AppendText(logMessage));
             }
-            try
+            if (_config.EnableLogging)
             {
-                File.AppendAllText(_logPath, logMessage);
-            }
-            catch (Exception ex)
-            {
-                if (IsHandleCreated)
+                try
                 {
-                    this.Invoke(() => txtLog.AppendText($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}: Error writing to log file: {ex.Message}{Environment.NewLine}"));
+                    File.AppendAllText(_logPath, logMessage);
+                }
+                catch (Exception ex)
+                {
+                    if (IsHandleCreated)
+                    {
+                        this.Invoke(() => txtLog.AppendText($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}: Error writing to log file: {ex.Message}{Environment.NewLine}"));
+                    }
                 }
             }
         }
