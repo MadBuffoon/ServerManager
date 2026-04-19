@@ -253,50 +253,33 @@ namespace ServerManager
             }
         }
         private void MonitorProcess(object? sender, ElapsedEventArgs e)
-{
-    if (_targetProcess != null)
-    {
-        try
         {
-            if (_targetProcess.HasExited)
+            if (_targetProcess == null) 
+                return;
+
+            try
             {
-                Log($"Process exited with code {_targetProcess.ExitCode}.");
-                _targetProcess = null;
-                _config.LastStartedPID = 0;
-                SaveConfig();
-                if (_config.AutoRestart && !string.IsNullOrWhiteSpace(_config.ExePath) && File.Exists(_config.ExePath))
+                if (_targetProcess.HasExited)
                 {
-                    Log($"AutoRestart enabled. Restarting in {_config.RestartDelaySeconds} seconds...");
-                    System.Threading.Thread.Sleep(_config.RestartDelaySeconds * 1000);
-                    StartTargetProcess();
-                    Log("Monitoring timer active for AutoRestart.");
-                }
-                else
-                {
-                    Log("AutoRestart disabled or invalid ExePath. Monitoring stopped.");
-                    _monitorTimer.Stop();
-                    if (IsHandleCreated)
-                    {
-                        this.Invoke(() => lblUptime.Text = "Uptime: 00:00:00");
-                        UpdateToggleButtonAndStatus();
-                    }
+                    Log($"Process exited with code {_targetProcess.ExitCode}.");
+                    HandleProcessExit();
                 }
             }
+            catch (InvalidOperationException)
+            {
+                Log("Process state could not be accessed. Assuming it has exited.");
+                HandleProcessExit();
+            }
         }
-        catch (InvalidOperationException)
+        private void HandleProcessExit()
         {
-            Log("Process state could not be accessed. Assuming it has exited.");
             _targetProcess = null;
             _config.LastStartedPID = 0;
             SaveConfig();
-            if (_config.AutoRestart && !string.IsNullOrWhiteSpace(_config.ExePath) && File.Exists(_config.ExePath))
-            {
-                Log($"AutoRestart enabled. Restarting in {_config.RestartDelaySeconds} seconds...");
-                System.Threading.Thread.Sleep(_config.RestartDelaySeconds * 1000);
-                StartTargetProcess();
-                Log("Monitoring timer active for AutoRestart.");
-            }
-            else
+
+            if (!_config.AutoRestart || 
+                string.IsNullOrWhiteSpace(_config.ExePath) || 
+                !File.Exists(_config.ExePath))
             {
                 Log("AutoRestart disabled or invalid ExePath. Monitoring stopped.");
                 _monitorTimer.Stop();
@@ -305,10 +288,32 @@ namespace ServerManager
                     this.Invoke(() => lblUptime.Text = "Uptime: 00:00:00");
                     UpdateToggleButtonAndStatus();
                 }
+                return;
+            }
+
+            // Run Steam update BEFORE restarting the game
+            if (!string.IsNullOrWhiteSpace(_config.SteamCmdPath) && 
+                File.Exists(_config.SteamCmdPath) && 
+                Path.GetFileName(_config.SteamCmdPath) == "steamcmd.exe" && 
+                _config.AppID > 0)
+            {
+                Log("AutoRestart triggered. Running SteamCMD update first...");
+                PreSteamUpdate();   // ← This will restart the game after update
+            }
+            else
+            {
+                // Fallback: SteamCMD not configured → restart directly
+                Log("SteamCMD not properly configured. Restarting game directly...");
+                RestartGameAfterDelay();
             }
         }
-    }
-}
+        private void RestartGameAfterDelay()
+        {
+            Log($"Restarting game in {_config.RestartDelaySeconds} seconds...");
+            System.Threading.Thread.Sleep(_config.RestartDelaySeconds * 1000);
+            StartTargetProcess();
+            Log("Game restarted.");
+        }
 
         private void UiTimer_Tick(object? sender, EventArgs e)
         {
@@ -342,50 +347,64 @@ namespace ServerManager
                 this.Invoke(() => lblUptime.Text = "Uptime: 00:00:00");
             }
         }
-        
+
         private void btnUpdate_Click(object? sender, EventArgs e)
-{
-    if (_isUpdating)
-    {
-        Log("Update already in progress.");
-        return;
-    }
-
-    if (string.IsNullOrWhiteSpace(_config.SteamCmdPath) || !File.Exists(_config.SteamCmdPath) || Path.GetFileName(_config.SteamCmdPath) != "steamcmd.exe")
-    {
-        Log("Error: Invalid or missing SteamCMD path. Please set in Settings.");
-        return;
-    }
-
-    if (_config.AppID <= 0)
-    {
-        Log("Error: Invalid App ID. Please set in Settings.");
-        return;
-    }
-
-    
-
-    Log("Starting SteamCMD update...");
-    _isUpdating = true;
-    UpdateToggleButtonAndStatus();
-
-    Task.Run(() => RunSteamCmdUpdate()).ContinueWith(t =>
-    {
-        _isUpdating = false;
-        if (IsHandleCreated)
         {
-            this.Invoke(() => UpdateToggleButtonAndStatus());
+            PreSteamUpdate();
         }
-        if (t.IsFaulted)
+        private void PreSteamUpdate()
         {
-            Log($"Update failed: {t.Exception?.InnerException?.Message ?? "Unknown error"}");
+            if (_isUpdating)
+            {
+                Log("Update already in progress.");
+                RestartGameAfterDelay();   // still restart even if update is skipped
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(_config.SteamCmdPath) || 
+                !File.Exists(_config.SteamCmdPath) || 
+                Path.GetFileName(_config.SteamCmdPath) != "steamcmd.exe")
+            {
+                Log("Error: Invalid or missing SteamCMD path. Skipping update.");
+                RestartGameAfterDelay();
+                return;
+            }
+
+            if (_config.AppID <= 0)
+            {
+                Log("Error: Invalid App ID. Skipping update.");
+                RestartGameAfterDelay();
+                return;
+            }
+
+            Log("Starting SteamCMD update before game restart...");
+            _isUpdating = true;
+            UpdateToggleButtonAndStatus();
+
+            Task.Run(() => RunSteamCmdUpdate()).ContinueWith(t =>
+            {
+                _isUpdating = false;
+
+                if (IsHandleCreated)
+                {
+                    this.Invoke(() => UpdateToggleButtonAndStatus());
+                }
+
+                if (t.IsFaulted)
+                {
+                    Log($"Update failed: {t.Exception?.InnerException?.Message ?? "Unknown error"}");
+                    Log("Continuing with game restart anyway...");
+                }
+                else
+                {
+                    Log("SteamCMD update completed successfully.");
+                }
+
+                // Restart the game AFTER update finishes
+                RestartGameAfterDelay();
+
+            });
         }
-        else
-        {
-            Log("Update completed.");
-        }
-    });
-}
 
         private void RunSteamCmdUpdate()
         {
