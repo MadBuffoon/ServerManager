@@ -1,2 +1,0 @@
-F:\Coding\ServerManager\ServerManager\publish\ServerManager.pdb
-F:\Coding\ServerManager\ServerManager\publish\ServerManager.exe
