@@ -10,6 +10,11 @@
         public bool AutoRestart { get; set; } = true;
         public int AppID { get; set; } = 0; // Steam App ID
         public string SteamCmdPath { get; set; } = string.Empty; // steamcmd.exe path
-        public bool EnableLogging { get; set; } = false; // Disalbe logging by default
+        // Kept so old config files still load. The log file is always written for scripts.
+        public bool EnableLogging { get; set; } = true;
+        // 0 means the local API is off. 8790 is a good port to turn it on.
+        public int ApiPort { get; set; } = 0;
+        // If this is not empty, HTTP calls must send the header X-Api-Token.
+        public string ApiToken { get; set; } = string.Empty;
     }
 }

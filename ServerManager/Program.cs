@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace ServerManager;
 
@@ -8,12 +10,22 @@ static class Program
     private static Mutex? _instanceMutex;
     private static bool _ownsInstanceMutex;
 
+    // Attach to the console that launched us (PowerShell, cmd). A WinForms exe has none of its own.
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(int dwProcessId);
+
+    private const int AttachParentProcess = -1;
+
     /// <summary>
     ///  The main entry point for the application.
     /// </summary>
     [STAThread]
-    static void Main()
+    static int Main(string[] args)
     {
+        // Flags talk to the copy that is already open. They must not take the single-instance lock.
+        if (TryGetCommand(args, out string command))
+            return RunCommand(command);
+
         ApplicationConfiguration.Initialize();
 
         if (!TryTakeInstanceLock())
@@ -23,12 +35,13 @@ static class Program
                 "Server Manager",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
-            return;
+            return 1;
         }
 
         try
         {
             Application.Run(new Form1());
+            return 0;
         }
         finally
         {
@@ -37,6 +50,85 @@ static class Program
                 _instanceMutex?.ReleaseMutex();
                 _instanceMutex?.Dispose();
             }
+        }
+    }
+
+    // --status, --start, --stop, --restart, --update. Anything else with -- is a usage error.
+    private static bool TryGetCommand(string[] args, out string command)
+    {
+        command = string.Empty;
+        if (args.Length != 1 || !args[0].StartsWith('-'))
+            return false;
+
+        command = args[0].Trim().ToLowerInvariant() switch
+        {
+            "--status" => "status",
+            "--start" => "start",
+            "--stop" => "stop",
+            "--restart" => "restart",
+            "--update" => "update",
+            "--help" or "-h" or "/?" => "help",
+            _ => "unknown"
+        };
+        return true;
+    }
+
+    private static int RunCommand(string command)
+    {
+        AttachToParentConsole();
+
+        if (command == "help")
+        {
+            Console.WriteLine("ServerManager.exe");
+            Console.WriteLine("  (no arguments)  open the window");
+            Console.WriteLine("  --status        print status JSON");
+            Console.WriteLine("  --start         start the server");
+            Console.WriteLine("  --stop          stop the server");
+            Console.WriteLine("  --restart       stop, wait, then start");
+            Console.WriteLine("  --update        SteamCMD update");
+            return 0;
+        }
+
+        if (command == "unknown")
+        {
+            Console.WriteLine("{\"ok\":false,\"message\":\"Unknown argument. Use --status, --start, --stop, --restart, or --update.\"}");
+            return 1;
+        }
+
+        if (!LocalControl.TrySend(command, out string json))
+        {
+            Console.WriteLine("{\"ok\":false,\"message\":\"Server Manager is not running for this folder.\"}");
+            return 1;
+        }
+
+        Console.WriteLine(json);
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.True)
+                return 0;
+        }
+        catch (JsonException)
+        {
+            // Printed the text we got. Treat it as a failure.
+        }
+
+        return 1;
+    }
+
+    private static void AttachToParentConsole()
+    {
+        if (!AttachConsole(AttachParentProcess))
+            return;
+
+        try
+        {
+            Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
+            Console.SetError(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+        }
+        catch (IOException)
+        {
+            // No console to write to. The status file and the local API still work.
         }
     }
 

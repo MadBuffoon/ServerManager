@@ -38,6 +38,7 @@ namespace ServerManager
         {
             LoadConfig();
             CheckExistingProcess();
+            StartBotControl();
             _uiTimer.Start();
         }
 
@@ -64,7 +65,7 @@ namespace ServerManager
                     {
                         _config = loaded;
                         ApplyConfigToUi();
-                        Log($"Config loaded: ExePath={_config.ExePath}, LaunchOptions={_config.LaunchOptions}, RestartDelaySeconds={_config.RestartDelaySeconds}, LastStartedPID={_config.LastStartedPID}, AutoRestart={_config.AutoRestart}, AppID={_config.AppID}, SteamCmdPath={_config.SteamCmdPath}, EnableLogging={_config.EnableLogging}");
+                        Log($"Config loaded: ExePath={_config.ExePath}, LaunchOptions={_config.LaunchOptions}, RestartDelaySeconds={_config.RestartDelaySeconds}, LastStartedPID={_config.LastStartedPID}, AutoRestart={_config.AutoRestart}, AppID={_config.AppID}, SteamCmdPath={_config.SteamCmdPath}, EnableLogging={_config.EnableLogging}, ApiPort={_config.ApiPort}");
                     }
                 }
             }
@@ -85,6 +86,9 @@ namespace ServerManager
             }
 
             UpdateToggleButtonAndStatus();
+            // Settings saved a new port or token. The window is already open, so restart the listener.
+            if (_botStarted)
+                RestartHttpListener();
         }
 
         private void UseDefaultConfig()
@@ -247,6 +251,9 @@ namespace ServerManager
                 btnUpdate.Enabled = !_isUpdating && !_isStopping && !_restartPending;
                 pnlStatus.BackColor = busy ? Color.Gray : running ? Color.Green : Color.Red;
             });
+
+            // Buttons, the API, and the timer all land here, so the status file tracks them.
+            NoteStatusMaybeChanged();
         }
 
         private bool StartTargetProcess()
@@ -257,6 +264,8 @@ namespace ServerManager
                 return true;
             }
 
+            _isStarting = true;
+            WriteStatusFile();
             try
             {
                 var process = new Process();
@@ -267,6 +276,7 @@ namespace ServerManager
                 process.StartInfo.WorkingDirectory = string.IsNullOrWhiteSpace(dir) ? string.Empty : dir;
                 process.StartInfo.UseShellExecute = false;
                 process.Start();
+                _isStarting = false;
 
                 SetTargetProcess(process);
                 _config.LastStartedPID = process.Id;
@@ -285,6 +295,7 @@ namespace ServerManager
             }
             catch (Exception ex)
             {
+                _isStarting = false;
                 Log($"Error starting process: {ex.Message}");
                 // Start failed, so there is no new process to remember.
                 if (!IsServerRunning())
@@ -432,6 +443,7 @@ namespace ServerManager
                 // Already logged above.
             }
 
+            RememberExit(exitCode);
             if (exitCode >= 0)
                 Log($"Process exited with code {exitCode}.");
             else
@@ -483,6 +495,7 @@ namespace ServerManager
                 // Missing SteamCMD path or App ID: do not stop or start anything.
                 if (!SteamCmdIsReady(out string problem))
                 {
+                    RememberUpdate("skipped");
                     Log($"Error: {problem} Skipping update.");
                     return;
                 }
@@ -526,6 +539,7 @@ namespace ServerManager
 
             if (!SteamCmdIsReady(out string problem))
             {
+                RememberUpdate("skipped");
                 Log($"Error: {problem} Skipping update.");
                 return;
             }
@@ -541,6 +555,7 @@ namespace ServerManager
                     Log("Stopping the server before the update...");
                     if (!await StopServerAsync())
                     {
+                        RememberUpdate("cancelled");
                         Log("Update cancelled because the server is still running.");
                         return;
                     }
@@ -551,6 +566,7 @@ namespace ServerManager
 
                 Log("Starting SteamCMD update...");
                 bool ok = await Task.Run(RunSteamCmdUpdate);
+                RememberUpdate(ok ? "success" : "failed");
                 if (ok)
                     Log("SteamCMD update completed successfully.");
                 else
@@ -562,6 +578,7 @@ namespace ServerManager
             }
             catch (Exception ex)
             {
+                RememberUpdate("failed");
                 Log($"Update failed: {ex.Message}");
                 doRestart = restartAfter;
                 if (doRestart)
@@ -698,6 +715,14 @@ namespace ServerManager
         {
             UpdateUptime();
             UpdateToggleButtonAndStatus();
+
+            // Uptime in the status file only needs to move every 10 seconds.
+            _statusTick++;
+            if (_statusTick >= 10)
+            {
+                _statusTick = 0;
+                WriteStatusFile();
+            }
         }
 
         private void UpdateUptime()
@@ -743,17 +768,8 @@ namespace ServerManager
             string logMessage = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}: {message}{Environment.NewLine}";
             InvokeOnUi(() => txtLog.AppendText(logMessage));
 
-            if (!_config.EnableLogging)
-                return;
-
-            try
-            {
-                File.AppendAllText(_logPath, logMessage);
-            }
-            catch (Exception ex)
-            {
-                InvokeOnUi(() => txtLog.AppendText($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}: Error writing to log file: {ex.Message}{Environment.NewLine}"));
-            }
+            // The file is always written. Scripts read it even if an old config turned logging off.
+            AppendLogFile(logMessage);
         }
 
         private void InvokeOnUi(Action action)

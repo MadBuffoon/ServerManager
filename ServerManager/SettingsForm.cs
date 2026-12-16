@@ -26,8 +26,16 @@ namespace ServerManager
             numRestartDelay.Value = _config.RestartDelaySeconds;
             numAppID.Value = _config.AppID;
             txtSteamCmdPath.Text = _config.SteamCmdPath;
-            chkEnableLogging.Checked = _config.EnableLogging;
-            // Logging is saved with the Save button only. Cancel must leave the file alone.
+            // The log file is always written for scripts. The checkbox stays so old configs still load.
+            chkEnableLogging.Checked = true;
+            chkEnableLogging.Enabled = false;
+            int port = _config.ApiPort;
+            if (port < (int)numApiPort.Minimum)
+                port = (int)numApiPort.Minimum;
+            if (port > (int)numApiPort.Maximum)
+                port = (int)numApiPort.Maximum;
+            numApiPort.Value = port;
+            txtApiToken.Text = _config.ApiToken;
         }
 
         private void btnBrowse_Click(object? sender, EventArgs e)
@@ -98,7 +106,9 @@ namespace ServerManager
                 _config.RestartDelaySeconds = (int)numRestartDelay.Value;
                 _config.AppID = (int)numAppID.Value;
                 _config.SteamCmdPath = txtSteamCmdPath.Text ?? string.Empty;
-                _config.EnableLogging = chkEnableLogging.Checked;
+                _config.EnableLogging = true;
+                _config.ApiPort = (int)numApiPort.Value; // 0 turns the local API off.
+                _config.ApiToken = txtApiToken.Text?.Trim() ?? string.Empty;
                 if (exePathChanged)
                     _config.LastStartedPID = 0; // The old PID belonged to the previous exe.
 

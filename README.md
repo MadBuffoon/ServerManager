@@ -55,3 +55,66 @@ publish-selfcontained\ServerManager.exe
 Trimming is off. WinForms does not support it.
 
 `publish\` and `publish-selfcontained\` are build output. They are not committed.
+
+## For bots and scripts
+
+The window can stay open on the server PC. Scripts on that same PC can check it and control it. Stop and restart kick players off the game server.
+
+Three ways, from simplest to most flexible:
+
+### Status file
+
+Next to `ServerManager.exe`, `ServerManager_status.json` is rewritten when the state changes, and about every 10 seconds. The write uses a temp file and then replaces the real file, so a reader does not see a half-written file.
+
+```powershell
+Get-Content .\ServerManager_status.json -Raw | ConvertFrom-Json
+```
+
+`state` is one of `Running`, `Stopped`, `Updating`, `Restarting`, `Starting`. `lastUpdateResult` is `success`, `failed`, `skipped`, `cancelled`, or null if no update has been tried this session.
+
+`ServerManager_log.txt` is always written, with a timestamp on each line. The old Logging checkbox no longer turns the file off (it is kept so old config files still load, and Settings shows it as always on). When the file reaches about 5 MB it is renamed to `ServerManager_log.1.txt` and a new log starts.
+
+### Local HTTP API
+
+Off until you set a port. In Settings, set API port to `8790` (0 means off). Optional API token: if you set one, every request must send the header `X-Api-Token`.
+
+The listener binds only to `127.0.0.1`. It does not listen on the network. On Windows, `http://127.0.0.1:port/` does not need an administrator URL reservation. A prefix like `http://+:port/` would, and it would also accept connections from other computers, so this app never uses that. Use `127.0.0.1` in scripts, not `localhost`, because localhost can resolve to IPv6 and miss this listener.
+
+No token (anyone logged on to this PC can call it):
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8790/status
+Invoke-RestMethod "http://127.0.0.1:8790/log?lines=100"
+Invoke-RestMethod http://127.0.0.1:8790/start -Method Post
+Invoke-RestMethod http://127.0.0.1:8790/stop -Method Post
+Invoke-RestMethod http://127.0.0.1:8790/restart -Method Post
+Invoke-RestMethod http://127.0.0.1:8790/update -Method Post
+Invoke-RestMethod "http://127.0.0.1:8790/autorestart?enabled=true" -Method Post
+```
+
+With a token:
+
+```powershell
+$headers = @{ "X-Api-Token" = "your-token" }
+Invoke-RestMethod http://127.0.0.1:8790/status -Headers $headers
+```
+
+Each response is JSON: `ok`, `message`, and `status` (the same object as the status file). `/log` also includes `lines`. Command failures still return HTTP 200 with `ok: false`, so PowerShell can read the message. A bad or missing token returns HTTP 401.
+
+These commands use the same start, stop, and update code as the buttons. Update from the API does not show the "players may be online" question, because the script already asked for the update. If the server was running, it is stopped, updated, and started again.
+
+### Command line
+
+With the window already open:
+
+```powershell
+.\ServerManager.exe --status
+.\ServerManager.exe --start
+.\ServerManager.exe --stop
+.\ServerManager.exe --restart
+.\ServerManager.exe --update
+```
+
+The exe is a Windows app, so it attaches to the PowerShell console to print the JSON. Exit code 0 means `ok` is true. Exit code 1 means it failed, or Server Manager is not running in that folder. If the console text does not show up, read `ServerManager_status.json` or call the HTTP API instead.
+
+`--stop` and `--restart` kick players. `--restart` stops the server, waits the restart delay from Settings, then starts it. The flags talk to the open window through a named pipe, so they work even when the HTTP port is 0. Running `ServerManager.exe` with no arguments opens the window, as before. A second window from the same folder is still refused.

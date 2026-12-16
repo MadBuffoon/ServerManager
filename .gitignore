@@ -210,6 +210,12 @@ DocProject/Help/html
 # Click-Once directory
 publish/
 
+# Runtime files written next to ServerManager.exe
+ServerManager_log.txt
+ServerManager_log.1.txt
+ServerManager_status.json
+ServerManager_status.json.tmp
+
 # Single-file publish output from Properties/PublishProfiles (see README.md)
 publish-selfcontained/
 

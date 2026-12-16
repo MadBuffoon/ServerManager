@@ -32,6 +32,10 @@
     labelSteamCmdPath = new Label();
     chkEnableLogging = new CheckBox();
     labelEnableLogging = new Label();
+    numApiPort = new NumericUpDown();
+    txtApiToken = new TextBox();
+    labelApiPort = new Label();
+    labelApiToken = new Label();
     SuspendLayout();
     // 
     // txtExePath
@@ -91,7 +95,8 @@
     // 
     // chkEnableLogging
     // 
-    chkEnableLogging.Location = new Point(100, 170);
+    chkEnableLogging.Location = new Point(165, 170);
+    chkEnableLogging.Enabled = false;
     chkEnableLogging.Size = new Size(20, 20);
     chkEnableLogging.Name = "chkEnableLogging";
     chkEnableLogging.Text = "";
@@ -100,13 +105,13 @@
     // labelEnableLogging
     // 
     labelEnableLogging.Location = new Point(20, 170);
-    labelEnableLogging.Size = new Size(70, 23);
-    labelEnableLogging.Text = "Logging";
+    labelEnableLogging.Size = new Size(140, 23);
+    labelEnableLogging.Text = "Log file (always on)";
     labelEnableLogging.Anchor = AnchorStyles.Top | AnchorStyles.Left;
     // 
     // btnSave
     // 
-    btnSave.Location = new Point(150, 170);
+    btnSave.Location = new Point(150, 260);
     btnSave.Size = new Size(75, 23);
     btnSave.Text = "Save";
     btnSave.Click += btnSave_Click;
@@ -114,7 +119,7 @@
     // 
     // btnCancel
     // 
-    btnCancel.Location = new Point(250, 170);
+    btnCancel.Location = new Point(250, 260);
     btnCancel.Size = new Size(75, 23);
     btnCancel.Text = "Cancel";
     btnCancel.Click += btnCancel_Click;
@@ -155,12 +160,42 @@
     labelSteamCmdPath.Text = "SteamCMD Path:";
     labelSteamCmdPath.Anchor = AnchorStyles.Top | AnchorStyles.Left;
     // 
+    // numApiPort
+    // 
+    numApiPort.Location = new Point(100, 200);
+    numApiPort.Size = new Size(100, 23);
+    numApiPort.Minimum = 0;
+    numApiPort.Maximum = 65535;
+    numApiPort.Name = "numApiPort";
+    numApiPort.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+    // 
+    // txtApiToken
+    // 
+    txtApiToken.Location = new Point(100, 230);
+    txtApiToken.Size = new Size(300, 23);
+    txtApiToken.Name = "txtApiToken";
+    txtApiToken.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+    // 
+    // labelApiPort
+    // 
+    labelApiPort.Location = new Point(20, 200);
+    labelApiPort.Size = new Size(70, 23);
+    labelApiPort.Text = "API port:";
+    labelApiPort.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+    // 
+    // labelApiToken
+    // 
+    labelApiToken.Location = new Point(20, 230);
+    labelApiToken.Size = new Size(70, 23);
+    labelApiToken.Text = "API token:";
+    labelApiToken.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+    // 
     // SettingsForm
     // 
     AutoScaleDimensions = new SizeF(7F, 15F);
     AutoScaleMode = AutoScaleMode.Font;
-    ClientSize = new Size(500, 200);
-    MinimumSize = new Size(300, 260);
+    ClientSize = new Size(500, 300);
+    MinimumSize = new Size(300, 360);
     FormBorderStyle = FormBorderStyle.Sizable;
     Controls.Add(labelSteamCmdPath);
     Controls.Add(btnBrowseSteamCmd);
@@ -176,6 +211,10 @@
     Controls.Add(txtLaunchOptions);
     Controls.Add(labelEnableLogging);
     Controls.Add(chkEnableLogging);
+    Controls.Add(labelApiPort);
+    Controls.Add(numApiPort);
+    Controls.Add(labelApiToken);
+    Controls.Add(txtApiToken);
     Controls.Add(btnSave);
     Controls.Add(btnCancel);
     Name = "SettingsForm";
@@ -203,6 +242,10 @@
         private Label labelSteamCmdPath; // Added
         private CheckBox chkEnableLogging;
         private Label labelEnableLogging;
-        
+        private NumericUpDown numApiPort;
+        private TextBox txtApiToken;
+        private Label labelApiPort;
+        private Label labelApiToken;
+
     }
 }
