@@ -72,7 +72,7 @@ Get-Content .\ServerManager_status.json -Raw | ConvertFrom-Json
 
 `state` is one of `Running`, `Stopped`, `Updating`, `Restarting`, `Starting`. `lastUpdateResult` is `success`, `failed`, `skipped`, `cancelled`, or null if no update has been tried this session.
 
-`ServerManager_log.txt` is always written, with a timestamp on each line. The old Logging checkbox no longer turns the file off (it is kept so old config files still load, and Settings shows it as always on). When the file reaches about 5 MB it is renamed to `ServerManager_log.1.txt` and a new log starts.
+`ServerManager_log.txt` is always written. Each line looks like `2026-12-16 14:03:01.234 [INFO] [Server] Started PID 1200.` Levels are INFO, WARN, ERROR, and DEBUG. The on-screen log shows the same lines and leaves DEBUG in the file only. When Server Manager starts, the previous log is renamed to `ServerManager_log.prev.txt` (one copy, so a crash from the last run is still there) and a new file is started. The Logging checkbox cannot turn this off. `EnableLogging` is still saved so old config files load, and it is ignored.
 
 ### Local HTTP API
 

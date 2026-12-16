@@ -90,6 +90,7 @@ namespace ServerManager
             bool exePathChanged = !string.Equals(_config.ExePath ?? string.Empty, newExePath, StringComparison.OrdinalIgnoreCase);
             if (exePathChanged && _serverIsRunning)
             {
+                AppLog.Warn("Config", "Settings were not saved. The exe path cannot change while the server is running.");
                 MessageBox.Show(
                     this,
                     "The server is still running, so the exe path was not changed and the settings were not saved.\n\nStop the server first, or put the old exe path back. Changing it now would drop the saved process id and lose track of the server.",
@@ -101,6 +102,16 @@ namespace ServerManager
 
             try
             {
+                NoteSetting("ExePath", _config.ExePath, newExePath);
+                NoteSetting("LaunchOptions", _config.LaunchOptions, txtLaunchOptions.Text ?? string.Empty);
+                NoteSetting("RestartDelaySeconds", _config.RestartDelaySeconds.ToString(), ((int)numRestartDelay.Value).ToString());
+                NoteSetting("AppID", _config.AppID.ToString(), ((int)numAppID.Value).ToString());
+                NoteSetting("SteamCmdPath", _config.SteamCmdPath, txtSteamCmdPath.Text ?? string.Empty);
+                NoteSetting("ApiPort", _config.ApiPort.ToString(), ((int)numApiPort.Value).ToString());
+                string newToken = txtApiToken.Text?.Trim() ?? string.Empty;
+                if (!string.Equals(_config.ApiToken ?? string.Empty, newToken, StringComparison.Ordinal))
+                    AppLog.Info("Config", "ApiToken changed. The value is not written to the log.");
+
                 _config.ExePath = newExePath;
                 _config.LaunchOptions = txtLaunchOptions.Text ?? string.Empty;
                 _config.RestartDelaySeconds = (int)numRestartDelay.Value;
@@ -108,20 +119,30 @@ namespace ServerManager
                 _config.SteamCmdPath = txtSteamCmdPath.Text ?? string.Empty;
                 _config.EnableLogging = true;
                 _config.ApiPort = (int)numApiPort.Value; // 0 turns the local API off.
-                _config.ApiToken = txtApiToken.Text?.Trim() ?? string.Empty;
+                _config.ApiToken = newToken;
                 if (exePathChanged)
                     _config.LastStartedPID = 0; // The old PID belonged to the previous exe.
 
                 string json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(_configPath, json);
+                AppLog.Info("Config", "Settings saved to " + _configPath + ". EnableLogging is stored but the log file is always written.");
                 MessageBox.Show(this, "Settings saved successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 DialogResult = DialogResult.OK;
                 Close();
             }
             catch (Exception ex)
             {
+                AppLog.Error("Config", "Could not save settings.", ex);
                 MessageBox.Show(this, $"Error saving settings: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private static void NoteSetting(string name, string? oldValue, string newValue)
+        {
+            oldValue ??= string.Empty;
+            if (string.Equals(oldValue, newValue, StringComparison.Ordinal))
+                return;
+            AppLog.Info("Config", $"{name} changed from \"{oldValue}\" to \"{newValue}\".");
         }
 
         private void btnCancel_Click(object? sender, EventArgs e)

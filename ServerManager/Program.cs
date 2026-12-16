@@ -38,6 +38,19 @@ static class Program
             return 1;
         }
 
+        // Fresh log for this run. The previous file is kept as ServerManager_log.prev.txt.
+        // Do this only after we own the lock, so a second copy cannot wipe the open window's log.
+        AppLog.BeginSession();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => AppLog.Error("App", "Unhandled UI exception.", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex)
+                AppLog.Error("App", "Unhandled exception. Terminating=" + e.IsTerminating + ".", ex);
+            else
+                AppLog.Error("App", "Unhandled exception: " + e.ExceptionObject);
+        };
+
         try
         {
             Application.Run(new Form1());

@@ -11,8 +11,10 @@ namespace ServerManager
         private readonly System.Timers.Timer _monitorTimer;
         private readonly System.Windows.Forms.Timer _uiTimer;
         private readonly string _configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ServerManager_config.json");
-        private readonly string _logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ServerManager_log.txt");
         private Config _config = new();
+        // Why the process exited: "user-requested", "stopped for an update", or "crash or external exit".
+        private string _exitReason = "crash or external exit";
+        private string _reattachNote = "No saved PID.";
 
         // The monitor thread and the UI thread both touch _targetProcess.
         private readonly object _processLock = new();
@@ -20,6 +22,7 @@ namespace ServerManager
         private bool _isUpdating;
         private bool _isStopping;
         private bool _restartPending;
+        private bool _applyingConfig;
         // Set while a stop was requested here, so a normal exit is not treated as a crash.
         private bool _stopRequested;
 
@@ -31,15 +34,47 @@ namespace ServerManager
             _uiTimer.Tick += UiTimer_Tick;
 
             InitializeComponent();
+            // Same lines as the file. DEBUG is stored in the file and left out of this box.
+            AppLog.ShowOnScreen = ShowLogOnScreen;
             Load += Form1_Load;
+        }
+
+        private void ShowLogOnScreen(string level, string line)
+        {
+            if (level == "DEBUG")
+                return;
+            InvokeOnUi(() => txtLog.AppendText(line + Environment.NewLine));
         }
 
         private void Form1_Load(object? sender, EventArgs e)
         {
             LoadConfig();
-            CheckExistingProcess();
+            bool reattached = CheckExistingProcess();
+            WriteStartupHeader(reattached);
             StartBotControl();
             _uiTimer.Start();
+        }
+
+        private void WriteStartupHeader(bool reattached)
+        {
+            string exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            AppLog.Info("App", "----- Server Manager " + ManagerVersion + " -----");
+            AppLog.Info("App", "Exe: " + exe);
+            AppLog.Info("App", "OS: " + System.Runtime.InteropServices.RuntimeInformation.OSDescription);
+            AppLog.Info("App", ".NET: " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
+            AppLog.Info("Config", "ExePath=" + _config.ExePath);
+            AppLog.Info("Config", "LaunchOptions=" + _config.LaunchOptions);
+            AppLog.Info("Config", "RestartDelaySeconds=" + _config.RestartDelaySeconds);
+            AppLog.Info("Config", "LastStartedPID=" + _config.LastStartedPID);
+            AppLog.Info("Config", "AutoRestart=" + _config.AutoRestart);
+            AppLog.Info("Config", "AppID=" + _config.AppID);
+            AppLog.Info("Config", "SteamCmdPath=" + _config.SteamCmdPath);
+            AppLog.Info("Config", "ApiPort=" + _config.ApiPort);
+            AppLog.Info("Config", "ApiToken=" + AppLog.MaskToken(_config.ApiToken));
+            AppLog.Info("Config", "EnableLogging=" + _config.EnableLogging + " (ignored; the log file is always written)");
+            AppLog.Info("Server", reattached
+                ? "Reattached to an existing process. " + _reattachNote
+                : "Did not reattach to an existing process. " + _reattachNote);
         }
 
         private void LoadConfig()
@@ -49,7 +84,7 @@ namespace ServerManager
                 if (!File.Exists(_configPath))
                 {
                     UseDefaultConfig();
-                    Log("No config found; using defaults.");
+                    LogWarn("Config", "No config file found. Using defaults.");
                 }
                 else
                 {
@@ -65,7 +100,6 @@ namespace ServerManager
                     {
                         _config = loaded;
                         ApplyConfigToUi();
-                        Log($"Config loaded: ExePath={_config.ExePath}, LaunchOptions={_config.LaunchOptions}, RestartDelaySeconds={_config.RestartDelaySeconds}, LastStartedPID={_config.LastStartedPID}, AutoRestart={_config.AutoRestart}, AppID={_config.AppID}, SteamCmdPath={_config.SteamCmdPath}, EnableLogging={_config.EnableLogging}, ApiPort={_config.ApiPort}");
                     }
                 }
             }
@@ -80,7 +114,7 @@ namespace ServerManager
                 if (File.Exists(_configPath))
                     BackupBadConfig(ex.Message);
                 else
-                    Log($"Error loading config: {ex.Message}");
+                    LogError("Config", "Could not load the config file.", ex);
 
                 UseDefaultConfig();
             }
@@ -103,7 +137,16 @@ namespace ServerManager
         {
             lblExePath.Text = string.IsNullOrWhiteSpace(_config.ExePath) ? "Not set" : Path.GetFileName(_config.ExePath);
             Text = string.IsNullOrWhiteSpace(_config.ExePath) ? "Server Manager" : $"Server Manager - {Path.GetFileName(_config.ExePath)}";
-            chkAutoRestart.Checked = _config.AutoRestart;
+            // Don't treat this as the user clicking the box.
+            _applyingConfig = true;
+            try
+            {
+                chkAutoRestart.Checked = _config.AutoRestart;
+            }
+            finally
+            {
+                _applyingConfig = false;
+            }
         }
 
         private void BackupBadConfig(string reason)
@@ -112,18 +155,21 @@ namespace ServerManager
             try
             {
                 File.Copy(_configPath, backupPath, overwrite: true);
-                Log($"Warning: Could not read the config file ({reason}). A copy was saved as {Path.GetFileName(backupPath)} before defaults are used, so the next save does not destroy it.");
+                LogWarn("Config", $"Could not read the config file ({reason}). A copy was saved as {backupPath} before defaults are used.");
             }
             catch (Exception copyEx)
             {
-                Log($"Warning: Could not read the config file ({reason}). The backup also failed: {copyEx.Message}. Defaults will be used.");
+                LogError("Config", $"Could not read the config file ({reason}), and the backup failed.", copyEx);
             }
         }
 
-        private void CheckExistingProcess()
+        private bool CheckExistingProcess()
         {
             if (_config.LastStartedPID <= 0)
-                return;
+            {
+                _reattachNote = "No saved PID.";
+                return false;
+            }
 
             int savedPid = _config.LastStartedPID;
             try
@@ -136,36 +182,41 @@ namespace ServerManager
                 {
                     SetTargetProcess(existing);
                     if (!_monitorTimer.Enabled)
-                    {
                         _monitorTimer.Start();
-                        Log("Monitoring timer started for resumed process.");
-                    }
 
-                    Log($"Found existing process with PID: {savedPid}. Monitoring resumed.");
+                    _reattachNote = $"PID {savedPid} ({existing.ProcessName}) is still running.";
                     UpdateUptime();
                     UpdateToggleButtonAndStatus();
-                    return;
+                    return true;
                 }
 
-                // PID was reused by something else, or it has already exited. Forget it, but log the old number.
+                // PID was reused by something else, or it has already exited.
+                _reattachNote = sameProgram
+                    ? $"Saved PID {savedPid} has already exited."
+                    : $"Saved PID {savedPid} is {existing.ProcessName}, not {expectedName}.";
+                LogWarn("Server", _reattachNote);
                 SetTargetProcess(null);
                 _config.LastStartedPID = 0;
                 SaveConfig();
-                Log($"No running process found for PID: {savedPid}.");
+                return false;
             }
             catch (ArgumentException)
             {
+                _reattachNote = $"Saved PID {savedPid} no longer exists.";
+                LogWarn("Server", _reattachNote);
                 SetTargetProcess(null);
                 _config.LastStartedPID = 0;
                 SaveConfig();
-                Log($"Process with PID: {savedPid} no longer exists.");
+                return false;
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException ex)
             {
+                _reattachNote = $"Saved PID {savedPid} no longer exists.";
+                LogError("Server", _reattachNote, ex);
                 SetTargetProcess(null);
                 _config.LastStartedPID = 0;
                 SaveConfig();
-                Log($"Process with PID: {savedPid} no longer exists.");
+                return false;
             }
         }
 
@@ -175,10 +226,11 @@ namespace ServerManager
             {
                 string json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(_configPath, json);
+                Log("Config", $"Saved config. LastStartedPID={_config.LastStartedPID}, AutoRestart={_config.AutoRestart}, ApiPort={_config.ApiPort}, ApiToken={AppLog.MaskToken(_config.ApiToken)}.");
             }
             catch (Exception ex)
             {
-                Log($"Error saving config: {ex.Message}");
+                LogError("Config", "Could not save the config file.", ex);
             }
         }
 
@@ -195,9 +247,12 @@ namespace ServerManager
         // Wired in the form designer. Don't also attach it in the constructor, or it runs twice.
         private void chkAutoRestart_CheckedChanged(object? sender, EventArgs e)
         {
+            if (_applyingConfig)
+                return;
+
             _config.AutoRestart = chkAutoRestart.Checked;
             SaveConfig();
-            Log($"Auto Restart set to: {_config.AutoRestart}");
+            Log("Config", $"Auto Restart set to {_config.AutoRestart}.");
         }
 
         private async void btnToggle_Click(object? sender, EventArgs e)
@@ -205,13 +260,17 @@ namespace ServerManager
             try
             {
                 if (_isUpdating || _isStopping || _restartPending)
+                {
+                    LogWarn("Server", "Start/Stop ignored because Server Manager is busy.");
                     return;
+                }
 
                 if (!IsServerRunning())
                 {
+                    Log("Server", "Start clicked.");
                     if (string.IsNullOrWhiteSpace(_config.ExePath) || !File.Exists(_config.ExePath))
                     {
-                        Log("Error: Invalid or missing .exe path. Please set in Settings.");
+                        LogWarn("Server", "Start refused. The exe path is missing or the file does not exist.");
                         return;
                     }
 
@@ -220,11 +279,13 @@ namespace ServerManager
                     return;
                 }
 
+                Log("Stop", "Stop clicked.");
+                _exitReason = "user-requested";
                 await StopServerAsync();
             }
             catch (Exception ex)
             {
-                Log($"Error: {ex.Message}");
+                LogError("Server", "Start/Stop failed.", ex);
                 _isStopping = false;
                 _stopRequested = false;
                 UpdateToggleButtonAndStatus();
@@ -260,7 +321,7 @@ namespace ServerManager
         {
             if (IsServerRunning())
             {
-                Log("Process is already running.");
+                Log("Server", "Start skipped. Process is already running.");
                 return true;
             }
 
@@ -282,12 +343,14 @@ namespace ServerManager
                 _config.LastStartedPID = process.Id;
                 SaveConfig();
 
-                Log($"Started {_config.ExePath} with arguments: '{_config.LaunchOptions}' in working directory: {process.StartInfo.WorkingDirectory} (PID: {process.Id})");
+                Log("Server", $"Command: \"{process.StartInfo.FileName}\" {process.StartInfo.Arguments}");
+                Log("Server", "Working folder: " + process.StartInfo.WorkingDirectory);
+                Log("Server", $"Started PID {process.Id}.");
 
                 if (!_monitorTimer.Enabled)
                 {
                     _monitorTimer.Start();
-                    Log("Monitoring started.");
+                    Log("Server", "Monitoring started.");
                 }
 
                 UpdateToggleButtonAndStatus();
@@ -296,7 +359,7 @@ namespace ServerManager
             catch (Exception ex)
             {
                 _isStarting = false;
-                Log($"Error starting process: {ex.Message}");
+                LogError("Server", "Could not start the process.", ex);
                 // Start failed, so there is no new process to remember.
                 if (!IsServerRunning())
                 {
@@ -322,8 +385,8 @@ namespace ServerManager
             {
                 _monitorTimer.Stop();
                 ForgetProcess();
-                Log("Server was already stopped.");
-                Log("Monitoring stopped.");
+                Log("Stop", "Stop finished. The process had already exited. Reason: " + _exitReason + ".");
+                Log("Stop", "Monitoring stopped.");
                 UpdateToggleButtonAndStatus();
                 return true;
             }
@@ -335,14 +398,14 @@ namespace ServerManager
 
             try
             {
-                Log("Attempting graceful shutdown...");
+                Log("Stop", "Graceful shutdown: asking the main window to close. Waiting up to 10 seconds. Reason: " + _exitReason + ".");
                 try
                 {
                     process.CloseMainWindow();
                 }
                 catch (Exception ex)
                 {
-                    Log($"Could not ask the server to close: {ex.Message}");
+                    LogError("Stop", "Could not ask the server to close.", ex);
                 }
 
                 // Wait without freezing the window, so a server with a window still gets time to save.
@@ -350,14 +413,14 @@ namespace ServerManager
                 if (!exited)
                 {
                     // Last resort. Kill child programs too (the real server is often a child of the exe we launched).
-                    Log("Graceful shutdown failed. Stopping the process and any programs it started...");
+                    LogWarn("Stop", "Graceful shutdown timed out after 10 seconds. Killing the process tree.");
                     try
                     {
                         process.Kill(entireProcessTree: true);
                     }
                     catch (Exception ex)
                     {
-                        Log($"Error force-stopping process: {ex.Message}");
+                        LogError("Stop", "Could not kill the process tree.", ex);
                     }
 
                     exited = await WaitUntilExited(process, TimeSpan.FromSeconds(5));
@@ -368,13 +431,13 @@ namespace ServerManager
 
                 if (exited)
                 {
+                    LogProcessExit(process, TryExitCode(process), _exitReason);
                     ForgetProcess();
-                    Log("Target process stopped manually.");
-                    Log("Monitoring stopped.");
+                    Log("Stop", "Monitoring stopped.");
                     return true;
                 }
 
-                Log("Stop failed. The server is still tracked, so Start will not launch another copy.");
+                AppLog.Error("Stop", "Stop failed. The server is still tracked, so Start will not launch another copy.");
                 if (!_monitorTimer.Enabled)
                     _monitorTimer.Start();
                 return false;
@@ -418,7 +481,7 @@ namespace ServerManager
             }
             catch (InvalidOperationException)
             {
-                Log("Process state could not be accessed. Assuming it has exited.");
+                LogWarn("Server", "Process state could not be read. Assuming it has exited.");
                 exited = true;
             }
 
@@ -444,10 +507,9 @@ namespace ServerManager
             }
 
             RememberExit(exitCode);
-            if (exitCode >= 0)
-                Log($"Process exited with code {exitCode}.");
-            else
-                Log("Process exited.");
+            // Intentional stops log their own exit line. This path is a crash or an outside close.
+            if (!_stopRequested)
+                LogProcessExit(process, exitCode, "crash or external exit");
 
             HandleProcessExit();
         }
@@ -466,18 +528,18 @@ namespace ServerManager
 
             if (!_config.AutoRestart || string.IsNullOrWhiteSpace(_config.ExePath) || !File.Exists(_config.ExePath))
             {
-                Log("AutoRestart disabled or invalid ExePath. Monitoring stopped.");
+                LogWarn("Server", "Auto restart skipped. AutoRestart is off, or the exe path is missing. Monitoring stopped.");
                 return;
             }
 
             if (SteamCmdIsReady(out _))
             {
-                Log("AutoRestart triggered. Running SteamCMD update first...");
+                Log("Server", "Auto restart: the process exited on its own and AutoRestart is on. Running SteamCMD before starting again.");
                 _ = UpdateServerAsync(restartAfter: true);
                 return;
             }
 
-            Log("SteamCMD not properly configured. Restarting game directly...");
+            LogWarn("Server", "Auto restart: SteamCMD is not set up, so the server will start again without an update.");
             _ = RestartGameAfterDelayAsync();
         }
 
@@ -488,7 +550,7 @@ namespace ServerManager
                 if (_isUpdating || _isStopping || _restartPending)
                 {
                     // The button is also disabled while an update runs. This covers a second click that slipped through.
-                    Log("Update already in progress.");
+                    LogWarn("Update", "Update click ignored. An update is already running.");
                     return;
                 }
 
@@ -496,11 +558,14 @@ namespace ServerManager
                 if (!SteamCmdIsReady(out string problem))
                 {
                     RememberUpdate("skipped");
-                    Log($"Error: {problem} Skipping update.");
+                    LogWarn("Update", problem + " Skipping update. The server was not started.");
                     return;
                 }
 
                 bool wasRunning = IsServerRunning();
+                Log("Update", wasRunning
+                    ? "Update clicked. The server is running, so it will be stopped and started again if you confirm."
+                    : "Update clicked. The server is stopped, so it will not be started afterwards.");
                 if (wasRunning)
                 {
                     DialogResult choice = MessageBox.Show(
@@ -512,9 +577,11 @@ namespace ServerManager
 
                     if (choice != DialogResult.Yes)
                     {
-                        Log("Update cancelled. The server was left running.");
+                        Log("Update", "Update cancelled by the user. The server was left running.");
                         return;
                     }
+
+                    Log("Update", "User confirmed the update. The running server will be stopped.");
                 }
 
                 // Restart afterwards only when the server was already running. Auto Restart does not change this.
@@ -525,7 +592,7 @@ namespace ServerManager
                 _isUpdating = false;
                 _restartPending = false;
                 UpdateToggleButtonAndStatus();
-                Log($"Update failed: {ex.Message}");
+                LogError("Update", "Update click failed.", ex);
             }
         }
 
@@ -533,16 +600,20 @@ namespace ServerManager
         {
             if (_isUpdating)
             {
-                Log("Update already in progress.");
+                LogWarn("Update", "Update skipped. One is already running.");
                 return;
             }
 
             if (!SteamCmdIsReady(out string problem))
             {
                 RememberUpdate("skipped");
-                Log($"Error: {problem} Skipping update.");
+                LogWarn("Update", problem + " Skipping update. The server was not started.");
                 return;
             }
+
+            Log("Update", restartAfter
+                ? "Update started. The server will be started again when it finishes."
+                : "Update started. The server will be left stopped when it finishes.");
 
             _isUpdating = true;
             UpdateToggleButtonAndStatus();
@@ -552,11 +623,12 @@ namespace ServerManager
             {
                 if (IsServerRunning())
                 {
-                    Log("Stopping the server before the update...");
+                    Log("Update", "Stopping the server before the update.");
+                    _exitReason = "stopped for an update";
                     if (!await StopServerAsync())
                     {
                         RememberUpdate("cancelled");
-                        Log("Update cancelled because the server is still running.");
+                        LogWarn("Update", "Update cancelled because the server is still running.");
                         return;
                     }
 
@@ -564,25 +636,25 @@ namespace ServerManager
                     restartAfter = true;
                 }
 
-                Log("Starting SteamCMD update...");
+                Log("Update", "Starting SteamCMD.");
                 bool ok = await Task.Run(RunSteamCmdUpdate);
                 RememberUpdate(ok ? "success" : "failed");
                 if (ok)
-                    Log("SteamCMD update completed successfully.");
+                    Log("Update", "SteamCMD update completed successfully.");
                 else
-                    Log("SteamCMD update failed.");
+                    LogWarn("Update", "SteamCMD update failed.");
 
                 doRestart = restartAfter;
                 if (doRestart && !ok)
-                    Log("Starting the server again anyway.");
+                    LogWarn("Update", "Starting the server again anyway.");
             }
             catch (Exception ex)
             {
                 RememberUpdate("failed");
-                Log($"Update failed: {ex.Message}");
+                LogError("Update", "SteamCMD update threw an exception.", ex);
                 doRestart = restartAfter;
                 if (doRestart)
-                    Log("Starting the server again anyway.");
+                    LogWarn("Update", "Starting the server again anyway.");
             }
             finally
             {
@@ -596,7 +668,7 @@ namespace ServerManager
 
             if (!doRestart)
             {
-                Log("The server was not running, so it was left stopped.");
+                Log("Update", "The server was not running, so it was left stopped.");
                 return;
             }
 
@@ -636,6 +708,7 @@ namespace ServerManager
             // Installed into a "Server" folder next to this program on purpose.
             string installDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Server");
             process.StartInfo.Arguments = $"+force_install_dir \"{installDir}\" +login anonymous +app_update {_config.AppID} +quit";
+            Log("Update", $"SteamCMD command: \"{process.StartInfo.FileName}\" {process.StartInfo.Arguments}");
             process.StartInfo.UseShellExecute = false;
             process.StartInfo.CreateNoWindow = true;
             process.StartInfo.RedirectStandardOutput = true;
@@ -653,7 +726,7 @@ namespace ServerManager
             lock (outputLock)
                 text = output.ToString();
 
-            Log($"SteamCMD exited with code {process.ExitCode}.");
+            Log("Update", $"SteamCMD exited with code {process.ExitCode}.");
 
             // SteamCMD prints "ERROR!" when the install failed, sometimes even with exit code 0.
             bool outputFailed = text.Contains("ERROR!", StringComparison.OrdinalIgnoreCase);
@@ -668,7 +741,7 @@ namespace ServerManager
             lock (outputLock)
                 output.AppendLine(line);
 
-            Log("SteamCMD: " + line);
+            Log("Update", line);
         }
 
         private async Task RestartGameAfterDelayAsync()
@@ -678,7 +751,7 @@ namespace ServerManager
             try
             {
                 int seconds = _config.RestartDelaySeconds < 0 ? 0 : _config.RestartDelaySeconds;
-                Log($"Restarting game in {seconds} seconds...");
+                Log("Server", $"Restarting the game in {seconds} seconds.");
 
                 // Task.Delay waits without freezing the window. Thread.Sleep here would lock the UI.
                 await Task.Delay(TimeSpan.FromSeconds(seconds));
@@ -690,7 +763,7 @@ namespace ServerManager
                 {
                     if (IsServerRunning())
                     {
-                        Log("Server is already running.");
+                        Log("Server", "Restart start skipped. The server is already running.");
                         return;
                     }
 
@@ -698,11 +771,11 @@ namespace ServerManager
                 });
 
                 if (started)
-                    Log("Game restarted.");
+                    Log("Server", "Game restarted.");
             }
             catch (Exception ex)
             {
-                Log($"Error restarting the server: {ex.Message}");
+                LogError("Server", "Restart failed.", ex);
             }
             finally
             {
@@ -739,7 +812,7 @@ namespace ServerManager
                 }
                 catch (Exception ex)
                 {
-                    Log($"Error retrieving process uptime: {ex.Message}");
+                    LogError("Server", "Could not read the process uptime.", ex);
                 }
             }
 
@@ -763,13 +836,39 @@ namespace ServerManager
             InvokeOnUi(() => lblUptime.Text = "Uptime: 00:00:00");
         }
 
-        private void Log(string message)
-        {
-            string logMessage = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}: {message}{Environment.NewLine}";
-            InvokeOnUi(() => txtLog.AppendText(logMessage));
+        private static void Log(string area, string message) => AppLog.Info(area, message);
+        private static void LogWarn(string area, string message) => AppLog.Warn(area, message);
+        private static void LogError(string area, string message, Exception ex) => AppLog.Error(area, message, ex);
 
-            // The file is always written. Scripts read it even if an old config turned logging off.
-            AppendLogFile(logMessage);
+        private void LogProcessExit(Process process, int exitCode, string reason)
+        {
+            string runtime = "unknown";
+            try
+            {
+                TimeSpan run = DateTime.Now - process.StartTime;
+                if (run < TimeSpan.Zero)
+                    run = TimeSpan.Zero;
+                runtime = FormatUptime(run);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Debug("Server", "Could not read how long the process ran. " + ex.Message);
+            }
+
+            string code = exitCode >= 0 ? exitCode.ToString() : "unknown";
+            Log("Server", $"Process exited. Exit code {code}. Run time {runtime}. Reason: {reason}.");
+        }
+
+        private static int TryExitCode(Process process)
+        {
+            try
+            {
+                return process.ExitCode;
+            }
+            catch (InvalidOperationException)
+            {
+                return -1;
+            }
         }
 
         private void InvokeOnUi(Action action)

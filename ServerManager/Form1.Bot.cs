@@ -12,8 +12,6 @@ namespace ServerManager
     {
         private readonly string _statusPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ServerManager_status.json");
         private readonly object _statusLock = new();
-        private readonly object _logLock = new();
-        private const long LogRollBytes = 5 * 1024 * 1024;
 
         private static readonly string ManagerVersion =
             typeof(Form1).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
@@ -128,7 +126,7 @@ namespace ServerManager
                 if (_statusWriteFailed)
                     return;
                 _statusWriteFailed = true;
-                Log($"Could not write the status file: {ex.Message}");
+                AppLog.Error("App", "Could not write the status file.", ex);
             }
         }
 
@@ -181,54 +179,7 @@ namespace ServerManager
             return "Stopped";
         }
 
-        private void AppendLogFile(string logMessage)
-        {
-            string? error = null;
-            lock (_logLock)
-            {
-                try
-                {
-                    RollLogIfNeeded();
-                    File.AppendAllText(_logPath, logMessage);
-                }
-                catch (Exception ex)
-                {
-                    error = ex.Message;
-                }
-            }
-
-            if (error != null)
-                InvokeOnUi(() => txtLog.AppendText($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}: Error writing to log file: {error}{Environment.NewLine}"));
-        }
-
-        private void RollLogIfNeeded()
-        {
-            var info = new FileInfo(_logPath);
-            if (!info.Exists || info.Length < LogRollBytes)
-                return;
-
-            // Keep one older copy, then start a fresh file.
-            string rolledPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ServerManager_log.1.txt");
-            if (File.Exists(rolledPath))
-                File.Delete(rolledPath);
-            File.Move(_logPath, rolledPath);
-        }
-
-        private string[] ReadLogTail(int lines)
-        {
-            lock (_logLock)
-            {
-                if (!File.Exists(_logPath))
-                    return Array.Empty<string>();
-
-                using var stream = new FileStream(_logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var reader = new StreamReader(stream);
-                string[] all = reader.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-                if (all.Length <= lines)
-                    return all;
-                return all[^lines..];
-            }
-        }
+        private static string[] ReadLogTail(int lines) => AppLog.ReadTail(lines);
 
         // http://127.0.0.1:port/ is allowed for a normal user on Windows.
         // http://+:port/ is not: that needs an admin URL reservation and would listen on the network.
@@ -236,10 +187,13 @@ namespace ServerManager
         {
             int port = _config.ApiPort;
             if (port <= 0)
+            {
+                AppLog.Info("Api", "Local API is off (ApiPort is 0).");
                 return;
+            }
             if (port > 65535)
             {
-                Log($"API port {port} is not valid. The local API is off.");
+                AppLog.Warn("Api", $"API port {port} is not valid. The local API is off.");
                 return;
             }
 
@@ -251,13 +205,13 @@ namespace ServerManager
             }
             catch (Exception ex)
             {
-                Log($"Could not start the local API on port {port}: {ex.Message}");
+                AppLog.Error("Api", $"Could not start the local API on port {port}.", ex);
                 listener.Close();
                 return;
             }
 
             _listener = listener;
-            Log($"Local API listening on http://127.0.0.1:{port}/");
+            AppLog.Info("Api", $"Listening on http://127.0.0.1:{port}/");
             CancellationToken token = _botCancel?.Token ?? CancellationToken.None;
             _ = Task.Run(() => HttpLoop(listener, token));
         }
@@ -307,6 +261,7 @@ namespace ServerManager
             {
                 if (!TokenOk(ctx.Request))
                 {
+                    AppLog.Warn("Api", "Rejected " + ctx.Request.HttpMethod + " " + (ctx.Request.Url?.AbsolutePath ?? "/") + ". Missing or wrong X-Api-Token.");
                     await WriteHttpAsync(ctx, 401, ApiReply.Fail("Missing or wrong X-Api-Token header."));
                     return;
                 }
@@ -370,12 +325,14 @@ namespace ServerManager
                     code = 404;
                 }
 
+                LogApiCall(method, path, reply);
                 await WriteHttpAsync(ctx, code, reply);
             }
             catch (Exception ex)
             {
                 try
                 {
+                    AppLog.Error("Api", "HTTP request failed.", ex);
                     await WriteHttpAsync(ctx, 500, ApiReply.Fail(ex.Message));
                 }
                 catch (Exception)
@@ -413,6 +370,18 @@ namespace ServerManager
             return diff == 0;
         }
 
+        // Reads (status, log) are DEBUG so they stay in the file without filling the window.
+        private static void LogApiCall(string source, string command, ApiReply reply)
+        {
+            string text = $"{source} {command} -> {(reply.Ok ? "ok" : "fail")}: {reply.Message}";
+            bool readOnly = source.Equals("GET", StringComparison.OrdinalIgnoreCase)
+                || command.Equals("status", StringComparison.OrdinalIgnoreCase);
+            if (readOnly)
+                AppLog.Debug("Api", text);
+            else
+                AppLog.Info("Api", text);
+        }
+
         private static async Task WriteHttpAsync(HttpListenerContext ctx, int code, ApiReply reply)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(reply, BotJson.Api));
@@ -448,7 +417,7 @@ namespace ServerManager
                     pipe.Dispose();
                     if (token.IsCancellationRequested)
                         break;
-                    Log($"Control pipe error: {ex.Message}");
+                    AppLog.Error("Api", "Control pipe failed while waiting for a command.", ex);
                     try
                     {
                         await Task.Delay(1000, token);
@@ -474,6 +443,7 @@ namespace ServerManager
                     using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                     string? line = await reader.ReadLineAsync(token);
                     ApiReply reply = await DispatchPipeCommandAsync(line ?? string.Empty);
+                    LogApiCall("CLI", (line ?? string.Empty).Trim(), reply);
                     using var writer = new StreamWriter(pipe, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true) { AutoFlush = true };
                     await writer.WriteAsync(JsonSerializer.Serialize(reply, BotJson.Api));
                 }
@@ -481,7 +451,7 @@ namespace ServerManager
             catch (Exception ex)
             {
                 if (!token.IsCancellationRequested)
-                    Log($"Control pipe error: {ex.Message}");
+                    AppLog.Error("Api", "Control pipe request failed.", ex);
             }
         }
 
@@ -556,6 +526,7 @@ namespace ServerManager
             if (!IsServerRunning())
                 return ApiReply.Success("Server is already stopped.", BuildStatus());
 
+            _exitReason = "user-requested";
             bool stopped = await StopServerAsync();
             return stopped
                 ? ApiReply.Success("Server stopped. Players were disconnected.", BuildStatus())
@@ -569,6 +540,7 @@ namespace ServerManager
 
             if (IsServerRunning())
             {
+                _exitReason = "user-requested";
                 bool stopped = await StopServerAsync();
                 if (!stopped)
                     return ApiReply.Fail("Could not stop the server, so it was not restarted.", BuildStatus());
