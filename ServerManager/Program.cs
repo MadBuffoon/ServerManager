@@ -87,6 +87,7 @@ static class Program
             "--stop" => "stop",
             "--restart" => "restart",
             "--update" => "update",
+            "--players" => "players",
             "--help" or "-h" or "/?" => "help",
             _ => "unknown"
         };
@@ -106,13 +107,14 @@ static class Program
             Console.WriteLine("  --stop          stop the server");
             Console.WriteLine("  --restart       stop, wait, then start");
             Console.WriteLine("  --update        SteamCMD update");
-            Console.WriteLine("  --console TEXT  send one telnet command and print the reply");
+            Console.WriteLine("  --players       list online players");
+            Console.WriteLine("  --console TEXT  telnet command, or a Palworld announcement");
             return 0;
         }
 
         if (command == "unknown")
         {
-            Console.WriteLine("{\"ok\":false,\"message\":\"Unknown argument. Use --status, --start, --stop, --restart, --update, or --console.\"}");
+            Console.WriteLine("{\"ok\":false,\"message\":\"Unknown argument. Use --status, --players, --start, --stop, --restart, --update, or --console.\"}");
             return 1;
         }
 

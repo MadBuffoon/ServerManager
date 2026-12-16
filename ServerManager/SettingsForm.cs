@@ -36,7 +36,7 @@ namespace ServerManager
                 port = (int)numApiPort.Maximum;
             numApiPort.Value = port;
             txtApiToken.Text = _config.ApiToken;
-            chkTelnet.Checked = _config.TelnetEnabled;
+            cmbShutdown.SelectedIndex = ShutdownIndex(EffectiveShutdownName());
             txtTelnetHost.Text = string.IsNullOrWhiteSpace(_config.TelnetHost) ? "127.0.0.1" : _config.TelnetHost;
             int telnetPort = _config.TelnetPort;
             if (telnetPort < (int)numTelnetPort.Minimum)
@@ -53,6 +53,41 @@ namespace ServerManager
             if (waitSeconds > (int)numTelnetWait.Maximum)
                 waitSeconds = (int)numTelnetWait.Maximum;
             numTelnetWait.Value = waitSeconds;
+            txtTelnetPlayers.Text = _config.TelnetPlayersCommand;
+            chkPalworldIni.Checked = _config.PalworldReadFromIni;
+            txtPalworldHost.Text = string.IsNullOrWhiteSpace(_config.PalworldHost) ? "127.0.0.1" : _config.PalworldHost;
+            numPalworldPort.Value = Clamp(numPalworldPort, _config.PalworldPort);
+            txtPalworldPassword.Text = _config.PalworldAdminPassword;
+            numPalworldWait.Value = Clamp(numPalworldWait, _config.PalworldShutdownWaitSeconds);
+            txtPalworldMessage.Text = _config.PalworldShutdownMessage;
+        }
+
+        private string EffectiveShutdownName()
+        {
+            string method = (_config.ShutdownMethod ?? string.Empty).Trim();
+            if (method.Equals("Palworld", StringComparison.OrdinalIgnoreCase))
+                return "Palworld";
+            if (method.Equals("Telnet", StringComparison.OrdinalIgnoreCase) || _config.TelnetEnabled)
+                return "Telnet";
+            return "None";
+        }
+
+        private static int ShutdownIndex(string name)
+        {
+            if (name == "Telnet")
+                return 1;
+            if (name == "Palworld")
+                return 2;
+            return 0;
+        }
+
+        private static int Clamp(NumericUpDown box, int value)
+        {
+            if (value < (int)box.Minimum)
+                return (int)box.Minimum;
+            if (value > (int)box.Maximum)
+                return (int)box.Maximum;
+            return value;
         }
 
         private void btnBrowse_Click(object? sender, EventArgs e)
@@ -125,11 +160,17 @@ namespace ServerManager
                 NoteSetting("AppID", _config.AppID.ToString(), ((int)numAppID.Value).ToString());
                 NoteSetting("SteamCmdPath", _config.SteamCmdPath, txtSteamCmdPath.Text ?? string.Empty);
                 NoteSetting("ApiPort", _config.ApiPort.ToString(), ((int)numApiPort.Value).ToString());
-                NoteSetting("TelnetEnabled", _config.TelnetEnabled.ToString(), chkTelnet.Checked.ToString());
                 NoteSetting("TelnetHost", _config.TelnetHost, txtTelnetHost.Text?.Trim() ?? string.Empty);
                 NoteSetting("TelnetPort", _config.TelnetPort.ToString(), ((int)numTelnetPort.Value).ToString());
                 NoteSetting("TelnetShutdownCommand", _config.TelnetShutdownCommand, txtTelnetShutdown.Text?.Trim() ?? string.Empty);
                 NoteSetting("TelnetShutdownWaitSeconds", _config.TelnetShutdownWaitSeconds.ToString(), ((int)numTelnetWait.Value).ToString());
+                NoteSetting("TelnetPlayersCommand", _config.TelnetPlayersCommand, txtTelnetPlayers.Text?.Trim() ?? string.Empty);
+                NoteSetting("ShutdownMethod", _config.ShutdownMethod, SelectedShutdownName());
+                NoteSetting("PalworldHost", _config.PalworldHost, txtPalworldHost.Text?.Trim() ?? string.Empty);
+                NoteSetting("PalworldPort", _config.PalworldPort.ToString(), ((int)numPalworldPort.Value).ToString());
+                NoteSetting("PalworldReadFromIni", _config.PalworldReadFromIni.ToString(), chkPalworldIni.Checked.ToString());
+                NoteSetting("PalworldShutdownWaitSeconds", _config.PalworldShutdownWaitSeconds.ToString(), ((int)numPalworldWait.Value).ToString());
+                NoteSetting("PalworldShutdownMessage", _config.PalworldShutdownMessage, txtPalworldMessage.Text?.Trim() ?? string.Empty);
                 string newCommandList = (txtTelnetCommands.Text ?? string.Empty).Replace("\r\n", "\n");
                 string oldCommandList = string.Join("\n", _config.TelnetCommands ?? new List<string>());
                 NoteSetting("TelnetCommands", oldCommandList, newCommandList);
@@ -139,6 +180,9 @@ namespace ServerManager
                 string newTelnetPassword = txtTelnetPassword.Text ?? string.Empty;
                 if (!string.Equals(_config.TelnetPassword ?? string.Empty, newTelnetPassword, StringComparison.Ordinal))
                     AppLog.Info("Config", "TelnetPassword changed. The value is not written to the log.");
+                string newPalworldPassword = txtPalworldPassword.Text ?? string.Empty;
+                if (!string.Equals(_config.PalworldAdminPassword ?? string.Empty, newPalworldPassword, StringComparison.Ordinal))
+                    AppLog.Info("Config", "PalworldAdminPassword changed. The value is not written to the log.");
 
                 _config.ExePath = newExePath;
                 _config.LaunchOptions = txtLaunchOptions.Text ?? string.Empty;
@@ -148,7 +192,6 @@ namespace ServerManager
                 _config.EnableLogging = true;
                 _config.ApiPort = (int)numApiPort.Value; // 0 turns the local API off.
                 _config.ApiToken = newToken;
-                _config.TelnetEnabled = chkTelnet.Checked;
                 _config.TelnetHost = string.IsNullOrWhiteSpace(txtTelnetHost.Text) ? "127.0.0.1" : txtTelnetHost.Text.Trim();
                 _config.TelnetPort = (int)numTelnetPort.Value;
                 _config.TelnetPassword = newTelnetPassword;
@@ -159,6 +202,15 @@ namespace ServerManager
                     .ToList();
                 _config.TelnetShutdownCommand = txtTelnetShutdown.Text?.Trim() ?? string.Empty;
                 _config.TelnetShutdownWaitSeconds = (int)numTelnetWait.Value;
+                _config.TelnetPlayersCommand = txtTelnetPlayers.Text?.Trim() ?? string.Empty;
+                _config.ShutdownMethod = SelectedShutdownName();
+                _config.TelnetEnabled = _config.ShutdownMethod == "Telnet";
+                _config.PalworldHost = string.IsNullOrWhiteSpace(txtPalworldHost.Text) ? "127.0.0.1" : txtPalworldHost.Text.Trim();
+                _config.PalworldPort = (int)numPalworldPort.Value;
+                _config.PalworldAdminPassword = newPalworldPassword;
+                _config.PalworldReadFromIni = chkPalworldIni.Checked;
+                _config.PalworldShutdownWaitSeconds = (int)numPalworldWait.Value;
+                _config.PalworldShutdownMessage = txtPalworldMessage.Text?.Trim() ?? string.Empty;
                 if (exePathChanged)
                     _config.LastStartedPID = 0; // The old PID belonged to the previous exe.
 
@@ -173,6 +225,47 @@ namespace ServerManager
             {
                 AppLog.Error("Config", "Could not save settings.", ex);
                 MessageBox.Show(this, $"Error saving settings: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private string SelectedShutdownName()
+        {
+            return cmbShutdown.SelectedIndex switch
+            {
+                1 => "Telnet",
+                2 => "Palworld",
+                _ => "None"
+            };
+        }
+
+        private async void btnTestPalworld_Click(object? sender, EventArgs e)
+        {
+            btnTestPalworld.Enabled = false;
+            try
+            {
+                var trial = new Config
+                {
+                    ExePath = txtExePath.Text ?? string.Empty,
+                    PalworldHost = txtPalworldHost.Text,
+                    PalworldPort = (int)numPalworldPort.Value,
+                    PalworldAdminPassword = txtPalworldPassword.Text ?? string.Empty,
+                    PalworldReadFromIni = chkPalworldIni.Checked
+                };
+                PalworldRest.Endpoint endpoint = PalworldRest.Resolve(trial);
+                PalworldRest.Result result = await PalworldRest.GetInfo(endpoint, CancellationToken.None);
+                if (result.Ok)
+                    MessageBox.Show(this, "Connected.\n\n" + result.Body, "Palworld REST", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    MessageBox.Show(this, result.Error, "Palworld REST", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Palworld", "Test connection failed.", ex);
+                MessageBox.Show(this, ex.Message, "Palworld REST", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                btnTestPalworld.Enabled = true;
             }
         }
 

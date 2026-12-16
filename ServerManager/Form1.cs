@@ -78,6 +78,14 @@ namespace ServerManager
             AppLog.Info("Config", "TelnetCommands=" + string.Join(" | ", _config.TelnetCommands ?? new List<string>()));
             AppLog.Info("Config", "TelnetShutdownCommand=" + _config.TelnetShutdownCommand);
             AppLog.Info("Config", "TelnetShutdownWaitSeconds=" + _config.TelnetShutdownWaitSeconds);
+            AppLog.Info("Config", "TelnetPlayersCommand=" + _config.TelnetPlayersCommand);
+            AppLog.Info("Config", "ShutdownMethod=" + ShutdownMethodName());
+            AppLog.Info("Config", "PalworldHost=" + _config.PalworldHost);
+            AppLog.Info("Config", "PalworldPort=" + _config.PalworldPort);
+            AppLog.Info("Config", "PalworldReadFromIni=" + _config.PalworldReadFromIni);
+            AppLog.Info("Config", "PalworldAdminPassword=" + (_config.PalworldReadFromIni ? "(read from PalWorldSettings.ini, not stored)" : AppLog.MaskToken(_config.PalworldAdminPassword)));
+            AppLog.Info("Config", "PalworldShutdownWaitSeconds=" + _config.PalworldShutdownWaitSeconds);
+            AppLog.Info("Config", "PalworldShutdownMessage=" + _config.PalworldShutdownMessage);
             AppLog.Info("Config", "EnableLogging=" + _config.EnableLogging + " (ignored; the log file is always written)");
             AppLog.Info("Server", reattached
                 ? "Reattached to an existing process. " + _reattachNote
@@ -407,8 +415,11 @@ namespace ServerManager
             {
                 // _stopRequested is already set, so the game exiting from telnet is not treated as a crash.
                 bool exited = false;
-                if (_config.TelnetEnabled)
+                string shutdown = ShutdownMethodName();
+                if (shutdown == "Telnet")
                     exited = await TryTelnetShutdownAsync(process);
+                else if (shutdown == "Palworld")
+                    exited = await TryPalworldShutdownAsync(process);
 
                 if (!exited)
                 {
@@ -465,6 +476,70 @@ namespace ServerManager
             }
         }
 
+        // None, Telnet, or Palworld. An old file that only set TelnetEnabled still counts as Telnet.
+        private string ShutdownMethodName()
+        {
+            string method = (_config.ShutdownMethod ?? string.Empty).Trim();
+            if (method.Equals("Palworld", StringComparison.OrdinalIgnoreCase))
+                return "Palworld";
+            if (method.Equals("Telnet", StringComparison.OrdinalIgnoreCase))
+                return "Telnet";
+            if (_config.TelnetEnabled)
+                return "Telnet";
+            return "None";
+        }
+
+        // Save, then ask Palworld to shut down, then wait for PalServer.exe and its child process to exit.
+        private async Task<bool> TryPalworldShutdownAsync(Process process)
+        {
+            PalworldRest.Endpoint endpoint = PalworldRest.Resolve(_config);
+            if (!endpoint.Ok)
+            {
+                LogWarn("Palworld", endpoint.Error + " Closing the window instead.");
+                return false;
+            }
+
+            int waitSeconds = _config.PalworldShutdownWaitSeconds;
+            if (waitSeconds < 1)
+                waitSeconds = 15;
+            string message = string.IsNullOrWhiteSpace(_config.PalworldShutdownMessage)
+                ? "Server is shutting down."
+                : _config.PalworldShutdownMessage.Trim();
+
+            PalworldRest.Result save = await PalworldRest.Save(endpoint, CancellationToken.None);
+            if (!save.Ok)
+                LogWarn("Palworld", "Save request failed (" + save.Error + "). Still sending shutdown.");
+
+            PalworldRest.Result shutdown = await PalworldRest.Shutdown(endpoint, waitSeconds, message, CancellationToken.None);
+            if (!shutdown.Ok)
+            {
+                LogWarn("Palworld", "Shutdown request failed (" + shutdown.Error + "). Trying force stop.");
+                PalworldRest.Result forced = await PalworldRest.ForceStop(endpoint, CancellationToken.None);
+                if (!forced.Ok)
+                {
+                    LogWarn("Palworld", "Force stop failed (" + forced.Error + "). Closing the window instead.");
+                    return false;
+                }
+            }
+
+            // Palworld waits `waittime` seconds, then saves and exits. Give the child process extra time after that.
+            int exitWait = waitSeconds + 60;
+            Log("Palworld", $"Shutdown was accepted (waittime {waitSeconds}s, message \"{message}\"). Waiting up to {exitWait} seconds for PalServer and PalServer-Win64-Shipping-Cmd to exit.");
+            bool exited = await ProcessTree.WaitUntilGoneAsync(process, TimeSpan.FromSeconds(exitWait));
+            if (exited)
+                return true;
+
+            LogWarn("Palworld", "The process tree is still running after the shutdown wait. Sending POST /stop.");
+            PalworldRest.Result stop = await PalworldRest.ForceStop(endpoint, CancellationToken.None);
+            if (!stop.Ok)
+                LogWarn("Palworld", "Force stop failed (" + stop.Error + ").");
+
+            exited = await ProcessTree.WaitUntilGoneAsync(process, TimeSpan.FromSeconds(20));
+            if (!exited)
+                LogWarn("Palworld", "Palworld did not exit after POST /stop. Closing the window instead.");
+            return exited;
+        }
+
         // Telnet first. Returns true only when the process has actually exited.
         private async Task<bool> TryTelnetShutdownAsync(Process process)
         {
@@ -506,8 +581,8 @@ namespace ServerManager
             int waitSeconds = _config.TelnetShutdownWaitSeconds;
             if (waitSeconds < 1)
                 waitSeconds = 60;
-            Log("Stop", $"Telnet commands were sent. Waiting up to {waitSeconds} seconds for the process to exit.");
-            bool exited = await WaitUntilExited(process, TimeSpan.FromSeconds(waitSeconds));
+            Log("Stop", $"Telnet commands were sent. Waiting up to {waitSeconds} seconds for the process and any program it started to exit.");
+            bool exited = await ProcessTree.WaitUntilGoneAsync(process, TimeSpan.FromSeconds(waitSeconds));
             if (!exited)
                 LogWarn("Stop", $"The process did not exit within {waitSeconds} seconds of the telnet shutdown. Closing the window instead.");
             return exited;

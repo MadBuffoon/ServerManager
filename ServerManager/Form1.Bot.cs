@@ -275,6 +275,10 @@ namespace ServerManager
                 {
                     reply = ApiReply.Success("Status.", BuildStatus());
                 }
+                else if (method == "GET" && path.Equals("/players", StringComparison.OrdinalIgnoreCase))
+                {
+                    reply = await RunOnUiAsync(PlayersFromBotAsync);
+                }
                 else if (method == "GET" && path.Equals("/log", StringComparison.OrdinalIgnoreCase))
                 {
                     int lines = 100;
@@ -335,7 +339,7 @@ namespace ServerManager
                 }
                 else
                 {
-                    reply = ApiReply.Fail("Unknown address. Try /status, /log, /start, /stop, /restart, /update, /autorestart, or /console.");
+                    reply = ApiReply.Fail("Unknown address. Try /status, /players, /log, /start, /stop, /restart, /update, /autorestart, or /console.");
                     code = 404;
                 }
 
@@ -388,8 +392,9 @@ namespace ServerManager
         private static void LogApiCall(string source, string command, ApiReply reply)
         {
             string text = $"{source} {command} -> {(reply.Ok ? "ok" : "fail")}: {reply.Message}";
-            bool readOnly = source.Equals("GET", StringComparison.OrdinalIgnoreCase)
-                || command.Equals("status", StringComparison.OrdinalIgnoreCase);
+            bool readOnly = command.Equals("status", StringComparison.OrdinalIgnoreCase)
+                || command.Equals("/status", StringComparison.OrdinalIgnoreCase)
+                || command.Equals("/log", StringComparison.OrdinalIgnoreCase);
             if (readOnly)
                 AppLog.Debug("Api", text);
             else
@@ -491,6 +496,8 @@ namespace ServerManager
             {
                 case "status":
                     return Task.FromResult(ApiReply.Success("Status.", BuildStatus()));
+                case "players":
+                    return RunOnUiAsync(PlayersFromBotAsync);
                 case "start":
                     return RunOnUiAsync(StartFromBotAsync);
                 case "stop":
@@ -500,7 +507,7 @@ namespace ServerManager
                 case "update":
                     return RunOnUiAsync(UpdateFromBotAsync);
                 default:
-                    return Task.FromResult(ApiReply.Fail("Unknown command. Use status, start, stop, restart, update, or console <command>."));
+                    return Task.FromResult(ApiReply.Fail("Unknown command. Use status, players, start, stop, restart, update, or console <command>."));
             }
         }
 
@@ -553,13 +560,30 @@ namespace ServerManager
         {
             if (string.IsNullOrWhiteSpace(gameCommand))
                 return ApiReply.Fail("No console command was given.", BuildStatus());
-            if (!_config.TelnetEnabled)
-                return ApiReply.Fail("Telnet is off. Turn it on in Settings before sending a console command.", BuildStatus());
             if (_isStopping || _isUpdating)
                 return ApiReply.Fail("Server Manager is busy stopping or updating.", BuildStatus());
 
+            string method = ShutdownMethodName();
+            if (method == "Palworld")
+            {
+                // Palworld has no telnet console here. A one-line command is broadcast with /announce.
+                AppLog.Info("Palworld", "Announce from a script: " + gameCommand.Trim());
+                PalworldRest.Endpoint endpoint = PalworldRest.Resolve(_config);
+                PalworldRest.Result result = await PalworldRest.Announce(endpoint, gameCommand.Trim(), CancellationToken.None);
+                return new ApiReply
+                {
+                    Ok = result.Ok,
+                    Message = result.Ok ? "Announcement sent." : result.Error,
+                    Status = BuildStatus(),
+                    Reply = result.Body
+                };
+            }
+
+            if (method != "Telnet")
+                return ApiReply.Fail("Console commands need Telnet or Palworld REST selected as the shutdown method.", BuildStatus());
+
             AppLog.Info("Telnet", "Console command from a script: " + gameCommand.Trim());
-            GameTelnet.Result result = await GameTelnet.RunAsync(
+            GameTelnet.Result telnet = await GameTelnet.RunAsync(
                 _config.TelnetHost,
                 _config.TelnetPort,
                 _config.TelnetPassword,
@@ -568,14 +592,71 @@ namespace ServerManager
                 "Telnet",
                 CancellationToken.None);
 
-            var reply = new ApiReply
+            return new ApiReply
             {
-                Ok = result.Connected,
-                Message = result.Connected ? "Console command sent." : result.Error,
+                Ok = telnet.Connected,
+                Message = telnet.Connected ? "Console command sent." : telnet.Error,
                 Status = BuildStatus(),
-                Reply = result.Text
+                Reply = telnet.Text
             };
-            return reply;
+        }
+
+        private async Task<ApiReply> PlayersFromBotAsync()
+        {
+            string method = ShutdownMethodName();
+            if (method == "Palworld")
+            {
+                PalworldRest.Endpoint endpoint = PalworldRest.Resolve(_config);
+                PalworldRest.Result result = await PalworldRest.GetPlayers(endpoint, CancellationToken.None);
+                string summary = result.Ok ? DescribePlayers(result.Body) : result.Error;
+                return new ApiReply
+                {
+                    Ok = result.Ok,
+                    Message = summary,
+                    Status = BuildStatus(),
+                    Reply = result.Body
+                };
+            }
+
+            if (method == "Telnet")
+            {
+                if (string.IsNullOrWhiteSpace(_config.TelnetPlayersCommand))
+                    return ApiReply.Fail("No telnet players command is set. For Palworld use the Palworld REST shutdown method. For a telnet game, set Telnet players command in Settings.", BuildStatus());
+
+                GameTelnet.Result telnet = await GameTelnet.RunAsync(
+                    _config.TelnetHost,
+                    _config.TelnetPort,
+                    _config.TelnetPassword,
+                    new[] { _config.TelnetPlayersCommand.Trim() },
+                    TimeSpan.FromSeconds(3),
+                    "Telnet",
+                    CancellationToken.None);
+                return new ApiReply
+                {
+                    Ok = telnet.Connected,
+                    Message = telnet.Connected ? "Players command sent." : telnet.Error,
+                    Status = BuildStatus(),
+                    Reply = telnet.Text
+                };
+            }
+
+            return ApiReply.Fail("Shutdown method is None, so Server Manager cannot ask the game who is online.", BuildStatus());
+        }
+
+        private static string DescribePlayers(string body)
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("players", out JsonElement players) && players.ValueKind == JsonValueKind.Array)
+                    return players.GetArrayLength() + " player(s) online.";
+            }
+            catch (JsonException)
+            {
+                // The body is still returned in reply.
+            }
+
+            return "Player list received.";
         }
 
         private async Task<ApiReply> StopFromBotAsync()

@@ -148,3 +148,37 @@ The password is stored in the config file and is not written to the log. New con
 - `TelnetCommands` (empty list)
 - `TelnetShutdownCommand` (`shutdown`)
 - `TelnetShutdownWaitSeconds` (`60`)
+- `TelnetPlayersCommand` (empty; optional command for `--players` on a telnet game)
+
+## Palworld REST shutdown
+
+Choose **Palworld REST API** as the shutdown method. Stop, Update of a running server, Restart, and the same actions from the command line or HTTP API then:
+
+1. `POST /save`
+2. `POST /shutdown` with your warning seconds and message
+3. Wait for `PalServer.exe` and the child `PalServer-Win64-Shipping-Cmd.exe` to exit
+4. If they are still running, `POST /stop`, then the old window close and process-tree kill
+
+A stop you asked for does not auto-restart. The window stays usable while it waits.
+
+Turn the API on in `Pal\Saved\Config\WindowsServer\PalWorldSettings.ini`, inside `OptionSettings=(...)`:
+
+`RESTAPIEnabled=True,RESTAPIPort=8212`
+
+Restart the game server after that change. If it is still `False`, Server Manager says so instead of a vague connection error. The user name is always `admin`. The password is the server's `AdminPassword`.
+
+Leave **Read Palworld port and password from ini** ticked so the password stays in the ini and is not copied into `ServerManager_config.json`. Host stays `127.0.0.1`. Port `8212` is the usual one. Shutdown warning defaults to 15 seconds (that number is sent as `waittime`). Server Manager then waits that long plus 60 seconds for both processes to exit. The warning message is broadcast to players.
+
+`Test Palworld API` calls `GET /info`.
+
+`--players` and `GET /players` return who is online, so a bot can check before it asks you to stop. `--console hello` on Palworld sends that text with `POST /announce`. On a telnet game, `--console` is still a telnet command, and `--players` uses **Telnet players command** if you set one.
+
+New config keys:
+
+- `ShutdownMethod` (`None`, `Telnet`, or `Palworld`)
+- `PalworldHost` (`127.0.0.1`)
+- `PalworldPort` (`8212`)
+- `PalworldAdminPassword` (empty when reading from the ini)
+- `PalworldReadFromIni` (true)
+- `PalworldShutdownWaitSeconds` (`15`)
+- `PalworldShutdownMessage` (`Server is shutting down.`)
