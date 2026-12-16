@@ -10,25 +10,89 @@ namespace ServerManager
     {
         public static string PipeName { get; } = "ServerManager_" + FolderHash();
 
-        public static bool TrySend(string command, out string json)
+        public static bool TrySend(string command, out string json, out string failure)
         {
             json = string.Empty;
+            failure = string.Empty;
             try
             {
                 using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut);
-                pipe.Connect(2000);
+                try
+                {
+                    // Only the connect is timed. Stop and update can take a long time, and the reply wait must not give up.
+                    pipe.Connect(5000);
+                }
+                catch (TimeoutException)
+                {
+                    failure = "Server Manager is not running for this folder.";
+                    return false;
+                }
 
-                using var writer = new StreamWriter(pipe, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
-                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-                writer.WriteLine(command);
-                json = reader.ReadToEnd();
-                return !string.IsNullOrWhiteSpace(json);
+                // One line in, one line out. Do not wait for the pipe to close:
+                // the window closing it makes Read throw and the JSON reply is lost.
+                WriteLine(pipe, command);
+                json = ReadLine(pipe);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    failure = "Server Manager did not send a reply.";
+                    return false;
+                }
+
+                return true;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Timeout, or nothing is listening. The caller explains that.
+                failure = ex.Message;
                 return false;
             }
+        }
+
+        // Raw bytes, not StreamReader. A StreamReader reads ahead into its own buffer and can swallow the reply.
+        internal static void WriteLine(PipeStream pipe, string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text + "\n");
+            pipe.Write(bytes, 0, bytes.Length);
+            pipe.Flush();
+        }
+
+        internal static async Task WriteLineAsync(PipeStream pipe, string text, CancellationToken token)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text + "\n");
+            await pipe.WriteAsync(bytes, token);
+            await pipe.FlushAsync(token);
+        }
+
+        internal static string ReadLine(PipeStream pipe)
+        {
+            using var buffer = new MemoryStream();
+            int value;
+            while ((value = pipe.ReadByte()) >= 0)
+            {
+                if (value == '\n')
+                    break;
+                if (value != '\r')
+                    buffer.WriteByte((byte)value);
+            }
+
+            return Encoding.UTF8.GetString(buffer.ToArray());
+        }
+
+        internal static async Task<string> ReadLineAsync(PipeStream pipe, CancellationToken token)
+        {
+            using var buffer = new MemoryStream();
+            var one = new byte[1];
+            while (true)
+            {
+                int read = await pipe.ReadAsync(one, token);
+                if (read == 0)
+                    break;
+                if (one[0] == (byte)'\n')
+                    break;
+                if (one[0] != (byte)'\r')
+                    buffer.WriteByte(one[0]);
+            }
+
+            return Encoding.UTF8.GetString(buffer.ToArray());
         }
 
         // Same idea as the single-instance lock: one pipe per program folder.

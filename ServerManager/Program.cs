@@ -116,13 +116,15 @@ static class Program
             return 1;
         }
 
-        if (!LocalControl.TrySend(command, out string json))
+        if (!LocalControl.TrySend(command, out string json, out string failure))
         {
-            Console.WriteLine("{\"ok\":false,\"message\":\"Server Manager is not running for this folder.\"}");
+            Console.WriteLine(JsonSerializer.Serialize(new { ok = false, message = failure }));
+            Console.Out.Flush();
             return 1;
         }
 
         Console.WriteLine(json);
+        Console.Out.Flush();
         try
         {
             using JsonDocument doc = JsonDocument.Parse(json);

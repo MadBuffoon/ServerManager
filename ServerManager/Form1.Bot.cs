@@ -454,12 +454,20 @@ namespace ServerManager
             {
                 using (pipe)
                 {
-                    using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-                    string? line = await reader.ReadLineAsync(token);
-                    ApiReply reply = await DispatchPipeCommandAsync(line ?? string.Empty);
-                    LogApiCall("CLI", (line ?? string.Empty).Trim(), reply);
-                    using var writer = new StreamWriter(pipe, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true) { AutoFlush = true };
-                    await writer.WriteAsync(JsonSerializer.Serialize(reply, BotJson.Api));
+                    string line = await LocalControl.ReadLineAsync(pipe, token);
+                    ApiReply reply = await DispatchPipeCommandAsync(line);
+                    LogApiCall("CLI", line.Trim(), reply);
+                    // One line, then wait until the other process has read it.
+                    // Closing the pipe first makes that process's read fail and it reports "not running".
+                    await LocalControl.WriteLineAsync(pipe, JsonSerializer.Serialize(reply, BotJson.Api), token);
+                    try
+                    {
+                        pipe.WaitForPipeDrain();
+                    }
+                    catch (IOException)
+                    {
+                        // The client already read the line and disconnected.
+                    }
                 }
             }
             catch (Exception ex)
