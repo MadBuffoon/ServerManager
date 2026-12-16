@@ -90,6 +90,7 @@ Invoke-RestMethod http://127.0.0.1:8790/stop -Method Post
 Invoke-RestMethod http://127.0.0.1:8790/restart -Method Post
 Invoke-RestMethod http://127.0.0.1:8790/update -Method Post
 Invoke-RestMethod "http://127.0.0.1:8790/autorestart?enabled=true" -Method Post
+Invoke-RestMethod "http://127.0.0.1:8790/console?command=saveworld" -Method Post
 ```
 
 With a token:
@@ -99,7 +100,7 @@ $headers = @{ "X-Api-Token" = "your-token" }
 Invoke-RestMethod http://127.0.0.1:8790/status -Headers $headers
 ```
 
-Each response is JSON: `ok`, `message`, and `status` (the same object as the status file). `/log` also includes `lines`. Command failures still return HTTP 200 with `ok: false`, so PowerShell can read the message. A bad or missing token returns HTTP 401.
+Each response is JSON: `ok`, `message`, and `status` (the same object as the status file). `/log` also includes `lines`. `/console` also includes `reply`, the text the game console sent back. Command failures still return HTTP 200 with `ok: false`, so PowerShell can read the message. A bad or missing token returns HTTP 401. Ask the person running the server before you call stop or restart.
 
 These commands use the same start, stop, and update code as the buttons. Update from the API does not show the "players may be online" question, because the script already asked for the update. If the server was running, it is stopped, updated, and started again.
 
@@ -113,8 +114,37 @@ With the window already open:
 .\ServerManager.exe --stop
 .\ServerManager.exe --restart
 .\ServerManager.exe --update
+.\ServerManager.exe --console saveworld
 ```
 
 The exe is a Windows app, so it attaches to the PowerShell console to print the JSON. Exit code 0 means `ok` is true. Exit code 1 means it failed, or Server Manager is not running in that folder. If the console text does not show up, read `ServerManager_status.json` or call the HTTP API instead.
 
-`--stop` and `--restart` kick players. `--restart` stops the server, waits the restart delay from Settings, then starts it. The flags talk to the open window through a named pipe, so they work even when the HTTP port is 0. Running `ServerManager.exe` with no arguments opens the window, as before. A second window from the same folder is still refused.
+`--stop` and `--restart` kick players. Ask the person running the server before you send either one. `--console` only sends a command, such as a save, and does not stop the game. `--restart` stops the server, waits the restart delay from Settings, then starts it. The flags talk to the open window through a named pipe, so they work even when the HTTP port is 0. Running `ServerManager.exe` with no arguments opens the window, as before. A second window from the same folder is still refused.
+
+## Telnet shutdown
+
+This is off until you turn it on. It is for a game that has a telnet console, not for one particular game. When it is on, Stop, Update (when the server is running), Restart, and the same actions from the command line or the HTTP API connect to that console first. They send the commands you listed, then the shutdown command, and wait for the process to exit. The window stays usable during the wait. If telnet cannot connect, or the process is still there when the wait ends, Server Manager falls back to closing the window and, if needed, killing the process tree.
+
+A crash still uses Auto Restart. A stop you asked for does not.
+
+For a 7 Days to Die dedicated server whose telnet console is passwordless on this PC, use:
+
+- Telnet shutdown: ticked
+- Telnet host: `127.0.0.1`
+- Port: `8081`
+- Telnet password: leave empty (the box hides whatever you type)
+- Commands before shutdown: `saveworld` on its own line
+- Shutdown command: `shutdown`
+- Wait for exit: `60` seconds (raise this if the world is large)
+
+`Test connection` connects and shows the banner. It does not send `shutdown`.
+
+The password is stored in the config file and is not written to the log. New config keys, all optional for old files:
+
+- `TelnetEnabled` (false)
+- `TelnetHost` (`127.0.0.1`)
+- `TelnetPort` (`8081`)
+- `TelnetPassword` (empty)
+- `TelnetCommands` (empty list)
+- `TelnetShutdownCommand` (`shutdown`)
+- `TelnetShutdownWaitSeconds` (`60`)

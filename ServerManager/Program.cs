@@ -70,6 +70,13 @@ static class Program
     private static bool TryGetCommand(string[] args, out string command)
     {
         command = string.Empty;
+        // --console saveworld   or   --console "say hello"
+        if (args.Length >= 2 && args[0].Equals("--console", StringComparison.OrdinalIgnoreCase))
+        {
+            command = "console " + string.Join(' ', args.Skip(1));
+            return true;
+        }
+
         if (args.Length != 1 || !args[0].StartsWith('-'))
             return false;
 
@@ -99,12 +106,13 @@ static class Program
             Console.WriteLine("  --stop          stop the server");
             Console.WriteLine("  --restart       stop, wait, then start");
             Console.WriteLine("  --update        SteamCMD update");
+            Console.WriteLine("  --console TEXT  send one telnet command and print the reply");
             return 0;
         }
 
         if (command == "unknown")
         {
-            Console.WriteLine("{\"ok\":false,\"message\":\"Unknown argument. Use --status, --start, --stop, --restart, or --update.\"}");
+            Console.WriteLine("{\"ok\":false,\"message\":\"Unknown argument. Use --status, --start, --stop, --restart, --update, or --console.\"}");
             return 1;
         }
 

@@ -300,6 +300,20 @@ namespace ServerManager
                 {
                     reply = await RunOnUiAsync(UpdateFromBotAsync);
                 }
+                else if (method == "POST" && path.Equals("/console", StringComparison.OrdinalIgnoreCase))
+                {
+                    string? gameCommand = ctx.Request.QueryString["command"];
+                    if (string.IsNullOrWhiteSpace(gameCommand))
+                    {
+                        reply = ApiReply.Fail("Use ?command=saveworld (or whatever the game understands).", BuildStatus());
+                        code = 400;
+                    }
+                    else
+                    {
+                        string commandText = gameCommand;
+                        reply = await RunOnUiAsync(() => SendConsoleFromBotAsync(commandText));
+                    }
+                }
                 else if (method == "POST" && path.Equals("/autorestart", StringComparison.OrdinalIgnoreCase))
                 {
                     string? enabledRaw = ctx.Request.QueryString["enabled"];
@@ -321,7 +335,7 @@ namespace ServerManager
                 }
                 else
                 {
-                    reply = ApiReply.Fail("Unknown address. Try /status, /log, /start, /stop, /restart, /update, or /autorestart.");
+                    reply = ApiReply.Fail("Unknown address. Try /status, /log, /start, /stop, /restart, /update, /autorestart, or /console.");
                     code = 404;
                 }
 
@@ -457,7 +471,15 @@ namespace ServerManager
 
         private Task<ApiReply> DispatchPipeCommandAsync(string command)
         {
-            switch (command.Trim().ToLowerInvariant())
+            string trimmed = command.Trim();
+            // Keep the game command's capitalisation. "console saveworld" must not become "console saveworld" via a lowercased switch.
+            if (trimmed.StartsWith("console ", StringComparison.OrdinalIgnoreCase))
+            {
+                string gameCommand = trimmed[8..].Trim();
+                return RunOnUiAsync(() => SendConsoleFromBotAsync(gameCommand));
+            }
+
+            switch (trimmed.ToLowerInvariant())
             {
                 case "status":
                     return Task.FromResult(ApiReply.Success("Status.", BuildStatus()));
@@ -470,7 +492,7 @@ namespace ServerManager
                 case "update":
                     return RunOnUiAsync(UpdateFromBotAsync);
                 default:
-                    return Task.FromResult(ApiReply.Fail("Unknown command. Use status, start, stop, restart, or update."));
+                    return Task.FromResult(ApiReply.Fail("Unknown command. Use status, start, stop, restart, update, or console <command>."));
             }
         }
 
@@ -517,6 +539,35 @@ namespace ServerManager
             return Task.FromResult(started
                 ? ApiReply.Success("Server started.", BuildStatus())
                 : ApiReply.Fail("Could not start the server. See the log.", BuildStatus()));
+        }
+
+        private async Task<ApiReply> SendConsoleFromBotAsync(string gameCommand)
+        {
+            if (string.IsNullOrWhiteSpace(gameCommand))
+                return ApiReply.Fail("No console command was given.", BuildStatus());
+            if (!_config.TelnetEnabled)
+                return ApiReply.Fail("Telnet is off. Turn it on in Settings before sending a console command.", BuildStatus());
+            if (_isStopping || _isUpdating)
+                return ApiReply.Fail("Server Manager is busy stopping or updating.", BuildStatus());
+
+            AppLog.Info("Telnet", "Console command from a script: " + gameCommand.Trim());
+            GameTelnet.Result result = await GameTelnet.RunAsync(
+                _config.TelnetHost,
+                _config.TelnetPort,
+                _config.TelnetPassword,
+                new[] { gameCommand.Trim() },
+                TimeSpan.FromSeconds(3),
+                "Telnet",
+                CancellationToken.None);
+
+            var reply = new ApiReply
+            {
+                Ok = result.Connected,
+                Message = result.Connected ? "Console command sent." : result.Error,
+                Status = BuildStatus(),
+                Reply = result.Text
+            };
+            return reply;
         }
 
         private async Task<ApiReply> StopFromBotAsync()

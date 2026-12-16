@@ -17,5 +17,16 @@
         public int ApiPort { get; set; } = 0;
         // If this is not empty, HTTP calls must send the header X-Api-Token.
         public string ApiToken { get; set; } = string.Empty;
+
+        // Optional telnet console used to save and shut a game down cleanly. Off unless turned on.
+        public bool TelnetEnabled { get; set; } = false;
+        public string TelnetHost { get; set; } = "127.0.0.1";
+        public int TelnetPort { get; set; } = 8081;
+        public string TelnetPassword { get; set; } = string.Empty;
+        // Sent in order, before TelnetShutdownCommand. One command per entry. Example for 7 Days to Die: saveworld.
+        public List<string> TelnetCommands { get; set; } = new();
+        public string TelnetShutdownCommand { get; set; } = "shutdown";
+        // How long to wait for the game to exit after the telnet shutdown command. Big worlds can be slow.
+        public int TelnetShutdownWaitSeconds { get; set; } = 60;
     }
 }

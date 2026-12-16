@@ -31,6 +31,10 @@ namespace ServerManager
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string[]? Lines { get; set; }
 
+        // Text a game telnet console sent back. Only set for a console command.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Reply { get; set; }
+
         public static ApiReply Success(string message, ManagerStatus status)
         {
             return new ApiReply { Ok = true, Message = message, Status = status };

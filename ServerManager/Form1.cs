@@ -71,6 +71,13 @@ namespace ServerManager
             AppLog.Info("Config", "SteamCmdPath=" + _config.SteamCmdPath);
             AppLog.Info("Config", "ApiPort=" + _config.ApiPort);
             AppLog.Info("Config", "ApiToken=" + AppLog.MaskToken(_config.ApiToken));
+            AppLog.Info("Config", "TelnetEnabled=" + _config.TelnetEnabled);
+            AppLog.Info("Config", "TelnetHost=" + _config.TelnetHost);
+            AppLog.Info("Config", "TelnetPort=" + _config.TelnetPort);
+            AppLog.Info("Config", "TelnetPassword=" + AppLog.MaskToken(_config.TelnetPassword));
+            AppLog.Info("Config", "TelnetCommands=" + string.Join(" | ", _config.TelnetCommands ?? new List<string>()));
+            AppLog.Info("Config", "TelnetShutdownCommand=" + _config.TelnetShutdownCommand);
+            AppLog.Info("Config", "TelnetShutdownWaitSeconds=" + _config.TelnetShutdownWaitSeconds);
             AppLog.Info("Config", "EnableLogging=" + _config.EnableLogging + " (ignored; the log file is always written)");
             AppLog.Info("Server", reattached
                 ? "Reattached to an existing process. " + _reattachNote
@@ -398,22 +405,30 @@ namespace ServerManager
 
             try
             {
-                Log("Stop", "Graceful shutdown: asking the main window to close. Waiting up to 10 seconds. Reason: " + _exitReason + ".");
-                try
-                {
-                    process.CloseMainWindow();
-                }
-                catch (Exception ex)
-                {
-                    LogError("Stop", "Could not ask the server to close.", ex);
-                }
+                // _stopRequested is already set, so the game exiting from telnet is not treated as a crash.
+                bool exited = false;
+                if (_config.TelnetEnabled)
+                    exited = await TryTelnetShutdownAsync(process);
 
-                // Wait without freezing the window, so a server with a window still gets time to save.
-                bool exited = await WaitUntilExited(process, TimeSpan.FromSeconds(10));
+                if (!exited)
+                {
+                    Log("Stop", "Asking the main window to close. Waiting up to 10 seconds. Reason: " + _exitReason + ".");
+                    try
+                    {
+                        process.CloseMainWindow();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError("Stop", "Could not ask the server to close.", ex);
+                    }
+
+                    // Wait without freezing the window, so a server with a window still gets time to save.
+                    exited = await WaitUntilExited(process, TimeSpan.FromSeconds(10));
+                }
                 if (!exited)
                 {
                     // Last resort. Kill child programs too (the real server is often a child of the exe we launched).
-                    LogWarn("Stop", "Graceful shutdown timed out after 10 seconds. Killing the process tree.");
+                    LogWarn("Stop", "The process is still running. Killing the process tree.");
                     try
                     {
                         process.Kill(entireProcessTree: true);
@@ -448,6 +463,54 @@ namespace ServerManager
                 _stopRequested = false;
                 UpdateToggleButtonAndStatus();
             }
+        }
+
+        // Telnet first. Returns true only when the process has actually exited.
+        private async Task<bool> TryTelnetShutdownAsync(Process process)
+        {
+            List<string> commands = GameTelnet.ShutdownCommands(_config);
+            if (commands.Count == 0)
+            {
+                LogWarn("Stop", "Telnet shutdown is on, but no commands are set. Closing the window instead.");
+                return false;
+            }
+
+            Log("Stop", "Telnet shutdown commands: " + string.Join(", ", commands));
+            GameTelnet.Result result;
+            try
+            {
+                result = await GameTelnet.RunAsync(
+                    _config.TelnetHost,
+                    _config.TelnetPort,
+                    _config.TelnetPassword,
+                    commands,
+                    TimeSpan.FromSeconds(2),
+                    "Stop",
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                LogError("Stop", "Telnet shutdown failed. Closing the window instead.", ex);
+                return false;
+            }
+
+            if (!result.Connected)
+            {
+                LogWarn("Stop", "Telnet shutdown did not connect (" + result.Error + "). Closing the window instead.");
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(result.Error))
+                LogWarn("Stop", "Telnet connection ended early (" + result.Error + "). Still waiting to see if the process exits.");
+
+            int waitSeconds = _config.TelnetShutdownWaitSeconds;
+            if (waitSeconds < 1)
+                waitSeconds = 60;
+            Log("Stop", $"Telnet commands were sent. Waiting up to {waitSeconds} seconds for the process to exit.");
+            bool exited = await WaitUntilExited(process, TimeSpan.FromSeconds(waitSeconds));
+            if (!exited)
+                LogWarn("Stop", $"The process did not exit within {waitSeconds} seconds of the telnet shutdown. Closing the window instead.");
+            return exited;
         }
 
         private static async Task<bool> WaitUntilExited(Process process, TimeSpan timeout)
