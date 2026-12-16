@@ -6,9 +6,13 @@
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                components?.Dispose();
+                _monitorTimer.Stop();
+                _monitorTimer.Dispose();
+                _uiTimer.Stop();
+                _uiTimer.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -26,7 +30,6 @@
     txtLog = new TextBox();
     lblUptime = new Label();
     lblExePath = new Label();
-    monitorTimer = new System.Timers.Timer();
     SuspendLayout();
     // 
     // btnSettings
@@ -47,15 +50,15 @@
     // 
     // btnToggle
     // 
-    btnToggle.Location = new Point(549, 271);
-    btnToggle.Size = new Size(75, 46);
+    btnToggle.Location = new Point(558, 271);
+    btnToggle.Size = new Size(110, 46);
     btnToggle.Text = "Start";
     btnToggle.Click += btnToggle_Click;
     btnToggle.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
     // 
     // pnlStatus
     // 
-    pnlStatus.Location = new Point(497, 271);
+    pnlStatus.Location = new Point(506, 271);
     pnlStatus.Size = new Size(46, 46);
     pnlStatus.BackColor = Color.Red;
     pnlStatus.Name = "pnlStatus";
@@ -103,17 +106,12 @@
     lblExePath.Text = "Not set";
     lblExePath.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
     // 
-    // monitorTimer
-    // 
-    monitorTimer.Interval = 5000;
-    monitorTimer.Enabled = false;
-    // 
     // Form1
     // 
     AutoScaleDimensions = new SizeF(7F, 15F);
     AutoScaleMode = AutoScaleMode.Font;
-    ClientSize = new Size(636, 320);
-    MinimumSize = new Size(440, 360);
+    ClientSize = new Size(680, 320);
+    MinimumSize = new Size(560, 360);
     FormBorderStyle = FormBorderStyle.Sizable;
     Controls.Add(btnUpdate);
     Controls.Add(labelAutoRestart);
@@ -139,7 +137,6 @@
         private TextBox txtLog;
         private Label lblUptime;
         private Label lblExePath;
-        private System.Timers.Timer monitorTimer;
-        
+
     }
 }

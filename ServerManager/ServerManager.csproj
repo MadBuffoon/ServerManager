@@ -8,4 +8,33 @@
         <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
 
+    <!--
+      Used by: dotnet publish -c Release -p:PublishProfile=SingleFile
+      Also set here, not only in the .pubxml, because dotnet publish needs
+      RuntimeIdentifier before it reads the profile. WinForms cannot be trimmed.
+    -->
+    <PropertyGroup Condition="$(PublishProfile.EndsWith('SingleFileSelfContained')) or $(PublishProfile.EndsWith('SingleFileSelfContained.pubxml'))">
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <SelfContained>true</SelfContained>
+        <PublishSingleFile>true</PublishSingleFile>
+        <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+        <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+        <PublishTrimmed>false</PublishTrimmed>
+        <DebugType>none</DebugType>
+        <DebugSymbols>false</DebugSymbols>
+        <PublishDir>$(MSBuildProjectDirectory)\publish-selfcontained\</PublishDir>
+    </PropertyGroup>
+
+    <!-- SingleFileSelfContained also ends in a longer name, so it must not match this group. -->
+    <PropertyGroup Condition="($(PublishProfile.EndsWith('SingleFile')) or $(PublishProfile.EndsWith('SingleFile.pubxml'))) and !$(PublishProfile.Contains('SelfContained'))">
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <SelfContained>false</SelfContained>
+        <PublishSingleFile>true</PublishSingleFile>
+        <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+        <PublishTrimmed>false</PublishTrimmed>
+        <DebugType>none</DebugType>
+        <DebugSymbols>false</DebugSymbols>
+        <PublishDir>$(MSBuildProjectDirectory)\publish\</PublishDir>
+    </PropertyGroup>
+
 </Project>

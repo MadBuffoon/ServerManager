@@ -6,16 +6,17 @@ namespace ServerManager
     {
         private readonly Config _config;
         private readonly string _configPath;
+        private readonly bool _serverIsRunning;
 
-        public SettingsForm(Config config, string configPath, Form parent)
+        public SettingsForm(Config config, string configPath, Form parent, bool serverIsRunning)
         {
             InitializeComponent();
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _configPath = configPath ?? throw new ArgumentNullException(nameof(configPath));
+            _serverIsRunning = serverIsRunning;
             StartPosition = FormStartPosition.CenterParent;
             Owner = parent;
             LoadSettings();
-            
         }
 
         private void LoadSettings()
@@ -26,103 +27,105 @@ namespace ServerManager
             numAppID.Value = _config.AppID;
             txtSteamCmdPath.Text = _config.SteamCmdPath;
             chkEnableLogging.Checked = _config.EnableLogging;
-            chkEnableLogging.CheckedChanged += chkEnableLogging_CheckedChanged;
+            // Logging is saved with the Save button only. Cancel must leave the file alone.
         }
 
         private void btnBrowse_Click(object? sender, EventArgs e)
-{
-    using OpenFileDialog dialog = new();
-    dialog.Filter = "Executable Files (*.exe)|*.exe";
-    dialog.InitialDirectory = AppDomain.CurrentDomain.BaseDirectory; // Start in ServerManager.exe directory
-    if (dialog.ShowDialog(this) == DialogResult.OK)
-    {
-        txtExePath.Text = dialog.FileName;
-    }
-}
-
-private void btnBrowseSteamCmd_Click(object? sender, EventArgs e)
-{
-    using OpenFileDialog dialog = new();
-    dialog.Filter = "SteamCMD Executable|steamcmd.exe";
-    dialog.InitialDirectory = AppDomain.CurrentDomain.BaseDirectory; // Start in ServerManager.exe directory
-    if (dialog.ShowDialog(this) == DialogResult.OK)
-    {
-        txtSteamCmdPath.Text = dialog.FileName;
-    }
-}
-
-private void btnSave_Click(object? sender, EventArgs e)
-{
-    if (!string.IsNullOrWhiteSpace(txtExePath.Text) && !File.Exists(txtExePath.Text))
-    {
-        MessageBox.Show("Please select a valid .exe file or leave empty.", "Invalid Exe Path", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        return;
-    }
-
-    if (!string.IsNullOrWhiteSpace(txtLaunchOptions.Text) && txtLaunchOptions.Text.Contains("-configfile="))
-    {
-        string configFile = ExtractConfigFile(txtLaunchOptions.Text);
-        if (!string.IsNullOrEmpty(configFile))
         {
-            string exeDir = Path.GetDirectoryName(txtExePath.Text) ?? string.Empty;
-            string configFilePath = Path.IsPathRooted(configFile) ? configFile : Path.Combine(exeDir, configFile);
-            if (!File.Exists(configFilePath))
+            using OpenFileDialog dialog = new();
+            dialog.Filter = "Executable Files (*.exe)|*.exe";
+            dialog.InitialDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                txtExePath.Text = dialog.FileName;
+        }
+
+        private void btnBrowseSteamCmd_Click(object? sender, EventArgs e)
+        {
+            using OpenFileDialog dialog = new();
+            dialog.Filter = "SteamCMD Executable|steamcmd.exe";
+            dialog.InitialDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                txtSteamCmdPath.Text = dialog.FileName;
+        }
+
+        private void btnSave_Click(object? sender, EventArgs e)
+        {
+            if (!string.IsNullOrWhiteSpace(txtExePath.Text) && !File.Exists(txtExePath.Text))
             {
-                MessageBox.Show($"The config file '{configFile}' does not exist in the .exe's directory ({exeDir}).", "Invalid Config File", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "Please select a valid .exe file or leave empty.", "Invalid Exe Path", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-        }
-    }
 
-    if (numRestartDelay.Value <= 0)
-    {
-        MessageBox.Show("Restart delay must be a positive number.", "Invalid Restart Delay", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        return;
-    }
+            if (!string.IsNullOrWhiteSpace(txtLaunchOptions.Text) && txtLaunchOptions.Text.Contains("-configfile="))
+            {
+                string configFile = ExtractConfigFile(txtLaunchOptions.Text);
+                if (!string.IsNullOrEmpty(configFile))
+                {
+                    string exeDir = Path.GetDirectoryName(txtExePath.Text) ?? string.Empty;
+                    string configFilePath = Path.IsPathRooted(configFile) ? configFile : Path.Combine(exeDir, configFile);
+                    if (!File.Exists(configFilePath))
+                    {
+                        MessageBox.Show(this, $"The config file '{configFile}' does not exist in the .exe's directory ({exeDir}).", "Invalid Config File", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                }
+            }
 
-    try
-    {
-        bool exePathChanged = _config.ExePath != txtExePath.Text;
-        _config.ExePath = txtExePath.Text ?? string.Empty;
-        _config.LaunchOptions = txtLaunchOptions.Text ?? string.Empty;
-        _config.RestartDelaySeconds = (int)numRestartDelay.Value;
-        _config.AppID = (int)numAppID.Value;
-        _config.SteamCmdPath = txtSteamCmdPath.Text ?? string.Empty;
-        _config.EnableLogging = chkEnableLogging.Checked;
-        if (exePathChanged)
-        {
-            _config.LastStartedPID = 0; // Reset PID if ExePath changes
+            if (numRestartDelay.Value <= 0)
+            {
+                MessageBox.Show(this, "Restart delay must be a positive number.", "Invalid Restart Delay", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            string newExePath = txtExePath.Text ?? string.Empty;
+            // Windows ignores case in paths, so "Game.exe" and "game.exe" are the same program.
+            bool exePathChanged = !string.Equals(_config.ExePath ?? string.Empty, newExePath, StringComparison.OrdinalIgnoreCase);
+            if (exePathChanged && _serverIsRunning)
+            {
+                MessageBox.Show(
+                    this,
+                    "The server is still running, so the exe path was not changed and the settings were not saved.\n\nStop the server first, or put the old exe path back. Changing it now would drop the saved process id and lose track of the server.",
+                    "Server is running",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            try
+            {
+                _config.ExePath = newExePath;
+                _config.LaunchOptions = txtLaunchOptions.Text ?? string.Empty;
+                _config.RestartDelaySeconds = (int)numRestartDelay.Value;
+                _config.AppID = (int)numAppID.Value;
+                _config.SteamCmdPath = txtSteamCmdPath.Text ?? string.Empty;
+                _config.EnableLogging = chkEnableLogging.Checked;
+                if (exePathChanged)
+                    _config.LastStartedPID = 0; // The old PID belonged to the previous exe.
+
+                string json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(_configPath, json);
+                MessageBox.Show(this, "Settings saved successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Error saving settings: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
-        string json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(_configPath, json);
-        MessageBox.Show("Settings saved successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        DialogResult = DialogResult.OK;
-        Close();
-    }
-    catch (Exception ex)
-    {
-        MessageBox.Show($"Error saving settings: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        chkEnableLogging.Checked = false;
-    }
-}
+
         private void btnCancel_Click(object? sender, EventArgs e)
         {
             DialogResult = DialogResult.Cancel;
             Close();
         }
-        
-        private void chkEnableLogging_CheckedChanged(object? sender, EventArgs e)
-        {
-            _config.EnableLogging = chkEnableLogging.Checked;
-            string json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_configPath, json);
-        }
-        
+
         private string ExtractConfigFile(string launchOptions)
         {
             const string configFlag = "-configfile=";
             int index = launchOptions.IndexOf(configFlag, StringComparison.OrdinalIgnoreCase);
-            if (index == -1) return string.Empty;
+            if (index == -1)
+                return string.Empty;
 
             int start = index + configFlag.Length;
             int end = launchOptions.IndexOf(' ', start);
